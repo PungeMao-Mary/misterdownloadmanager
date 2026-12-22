@@ -3821,17 +3821,17 @@ msgstr "다운로드 단추: 항상 축약형"
 msgid "Download button: always full"
 msgstr "다운로드 단추: 항상 전체형"
 
-#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in the Options window
+#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in finishnote.rs; text in the Options window
 msgid "Download complete"
 msgstr "다운로드 완료"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": snoozed with "Until MDM restarts"
+#. Options, Downloads, under "When a download finishes:": snoozed with "Until MDM restarts"
 msgid "Download complete is snoozed until MDM restarts"
 msgstr "MDM을 다시 시작할 때까지 다운로드 완료 알림 일시 중지됨"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": {time} when the snooze ends, like "14:30"
+#. Options, Downloads, under "When a download finishes:": {time} when the snooze ends, like "14:30"
 #. {time} = a time of day (keep the braces as they are)
 msgid "Download complete is snoozed until {time}"
 msgstr "{time}까지 다운로드 완료 알림 일시 중지됨"
@@ -5691,6 +5691,11 @@ msgstr "Little Snitch에서 Mister Download Manager을(를) 허용하세요. Net
 #. the network notice's steps (#2545) for OpenSnitch (Linux); {program} = MDM's program file
 msgid "In OpenSnitch, allow {program}: answer Allow when it asks, or change its rule for this program to allow."
 msgstr "OpenSnitch에서 {program}을(를) 허용하세요. 요청 메시지가 나타나면 Allow를 선택하거나 이 프로그램의 규칙을 허용으로 변경하세요."
+
+#. text in finishnote.rs
+#. the corner notification of several finished downloads, where one download's folder would be: they were saved in different folders
+msgid "In several folders"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "In the categories: the selected category's menu"
@@ -8705,7 +8710,7 @@ msgstr "Bitdefender → 보호 → 방화벽 → 설정 → 규칙 → 규칙 �
 msgid "Open ESET and press F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Action Allow, Direction Out, Application {program}, then OK."
 msgstr "ESET을 열고 F5 키(고급 설정) → 보호 → 네트워크 액세스 보호 → 방화벽 → 규칙 → 편집 → 추가를 누른 다음 작업: 허용, 방향: 송신, 애플리케이션: {program}을(를) 설정하고 확인을 누르세요."
 
-#. text in crashui.rs; button in a dialog box; text in a dialog box; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
+#. text in crashui.rs; button in a dialog box; text in a dialog box; text in finishnote.rs; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
 #. crash report window button: show the report's file in its folder
 #. title of the message when the folder of a downloaded file can't be shown
 #. button that opens the torrent's containing folder in the file manager
@@ -10665,6 +10670,11 @@ msgstr "대화 상자를 표시하고 수행할 작업을 묻습니다."
 msgid "Show a download button over videos in browsers"
 msgstr "브라우저에서 비디오 위에 다운로드 단추 표시"
 
+#. text in finish.rs; text in settingsnames.rs
+#. Options → Downloads, a choice of "When a download finishes:": a small strip in the corner of the screen says so for a few seconds, instead of the Download complete window
+msgid "Show a notification in the corner"
+msgstr ""
+
 #. button in the download list
 msgid "Show all"
 msgstr "모두 표시"
@@ -10678,7 +10688,7 @@ msgstr "모든 다운로드 표시"
 msgid "Show details >>"
 msgstr "자세히 표시 >>"
 
-#. checkbox in the Options window; checkbox in a download's progress window; text in settingsnames.rs
+#. text in finish.rs; checkbox in a download's progress window; text in settingsnames.rs
 msgid "Show download complete dialog"
 msgstr "다운로드 완료 대화 상자 표시"
 
@@ -10730,6 +10740,11 @@ msgstr "더 보기({n})"
 #. option (radio button) in the Options window
 msgid "Show normally"
 msgstr "정상적으로 표시"
+
+#. text in finish.rs
+#. Options → Downloads, a choice of "When a download finishes:": no window and no notification
+msgid "Show nothing"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "Show or hide the preview pane"
@@ -14704,6 +14719,11 @@ msgstr "“다운로드할 때마다 묻기”가 해제된 경우"
 #. tooltip of "Exit MDM when all downloads finish"
 msgid "When a download finishes and nothing else is downloading, waiting in a running queue or waiting for a queue's start time, MDM exits. Torrents that are only sharing don't keep it open, and exiting stops their sharing"
 msgstr "다른 다운로드가 진행 중이거나, 실행 중인 대기열에서 대기 중이거나, 대기열 시작 시간을 기다리는 다운로드가 없으면 MDM을 종료합니다. 배포 중인 토렌트는 종료를 막지 않으며 MDM이 종료되면 배포가 중단됩니다."
+
+#. text in the Options window
+#. Options → Downloads: caption of the list that says how a finished download is announced (its window, a notification in the corner, nothing)
+msgid "When a download finishes:"
+msgstr ""
 
 #. text in sharelimits.rs
 #. Share limits: before the list of what happens once a limit is reached

@@ -3991,17 +3991,17 @@ msgstr "לחצן הורדה: קומפקטי תמיד"
 msgid "Download button: always full"
 msgstr "לחצן הורדה: מלא תמיד"
 
-#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in the Options window
+#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in finishnote.rs; text in the Options window
 msgid "Download complete"
 msgstr "ההורדה הושלמה"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": snoozed with "Until MDM restarts"
+#. Options, Downloads, under "When a download finishes:": snoozed with "Until MDM restarts"
 msgid "Download complete is snoozed until MDM restarts"
 msgstr "השלמת הורדה מושהית עד להפעלה מחדש של MDM"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": {time} when the snooze ends, like "14:30"
+#. Options, Downloads, under "When a download finishes:": {time} when the snooze ends, like "14:30"
 #. {time} = a time of day (keep the braces as they are)
 msgid "Download complete is snoozed until {time}"
 msgstr "השלמת הורדה מושהית עד {time}"
@@ -5861,6 +5861,11 @@ msgstr "ב-Little Snitch, אפשר ל-Mister Download Manager: בחר ב-Allow �
 #. the network notice's steps (#2545) for OpenSnitch (Linux); {program} = MDM's program file
 msgid "In OpenSnitch, allow {program}: answer Allow when it asks, or change its rule for this program to allow."
 msgstr "ב-OpenSnitch, אפשר ל-{program}: השב Allow כשהיישום שואל, או שנה את הכלל של התוכנית כך שיאפשר לה להתחבר."
+
+#. text in finishnote.rs
+#. the corner notification of several finished downloads, where one download's folder would be: they were saved in different folders
+msgid "In several folders"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "In the categories: the selected category's menu"
@@ -8875,7 +8880,7 @@ msgstr "פתח את Bitdefender ← Protection ← Firewall ← Settings ← Rul
 msgid "Open ESET and press F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Action Allow, Direction Out, Application {program}, then OK."
 msgstr "פתח את ESET ולחץ על F5 (הגדרות מתקדמות) → הגנות → הגנה על גישה לרשת → חומת אש → כללים → עריכה → הוספה: פעולה: אפשר, כיוון: יוצא, יישום: {program}, ולאחר מכן אישור."
 
-#. text in crashui.rs; button in a dialog box; text in a dialog box; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
+#. text in crashui.rs; button in a dialog box; text in a dialog box; text in finishnote.rs; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
 #. crash report window button: show the report's file in its folder
 #. title of the message when the folder of a downloaded file can't be shown
 #. button that opens the torrent's containing folder in the file manager
@@ -10835,6 +10840,11 @@ msgstr "הצג תיבת דו-שיח ושאל מה לעשות."
 msgid "Show a download button over videos in browsers"
 msgstr "הצג לחצן הורדה מעל סרטונים בדפדפנים"
 
+#. text in finish.rs; text in settingsnames.rs
+#. Options → Downloads, a choice of "When a download finishes:": a small strip in the corner of the screen says so for a few seconds, instead of the Download complete window
+msgid "Show a notification in the corner"
+msgstr ""
+
 #. button in the download list
 msgid "Show all"
 msgstr "הצג הכל"
@@ -10848,7 +10858,7 @@ msgstr "הצג את כל ההורדות"
 msgid "Show details >>"
 msgstr "הצג פרטים >>"
 
-#. checkbox in the Options window; checkbox in a download's progress window; text in settingsnames.rs
+#. text in finish.rs; checkbox in a download's progress window; text in settingsnames.rs
 msgid "Show download complete dialog"
 msgstr "הצג תיבת דו-שיח 'ההורדה הושלמה'"
 
@@ -10900,6 +10910,11 @@ msgstr "הצג עוד ({n})"
 #. option (radio button) in the Options window
 msgid "Show normally"
 msgstr "הצג כרגיל"
+
+#. text in finish.rs
+#. Options → Downloads, a choice of "When a download finishes:": no window and no notification
+msgid "Show nothing"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "Show or hide the preview pane"
@@ -14874,6 +14889,11 @@ msgstr "כאשר ״שאל לפני כל הורדה״ כבוי"
 #. tooltip of "Exit MDM when all downloads finish"
 msgid "When a download finishes and nothing else is downloading, waiting in a running queue or waiting for a queue's start time, MDM exits. Torrents that are only sharing don't keep it open, and exiting stops their sharing"
 msgstr "כשהורדה מסתיימת ואין הורדות פעילות נוספות, הורדות שממתינות בתור פעיל או ממתינות לזמן ההפעלה של תור, MDM ייסגר. טורנטים במצב שיתוף בלבד לא ישאירו אותו פתוח, והסגירה תפסיק את השיתוף שלהם"
+
+#. text in the Options window
+#. Options → Downloads: caption of the list that says how a finished download is announced (its window, a notification in the corner, nothing)
+msgid "When a download finishes:"
+msgstr ""
 
 #. text in sharelimits.rs
 #. Share limits: before the list of what happens once a limit is reached

@@ -3906,17 +3906,17 @@ msgstr "Bouton de téléchargement : toujours compact"
 msgid "Download button: always full"
 msgstr "Bouton de téléchargement : toujours complet"
 
-#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in the Options window
+#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in finishnote.rs; text in the Options window
 msgid "Download complete"
 msgstr "Téléchargement terminé"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": snoozed with "Until MDM restarts"
+#. Options, Downloads, under "When a download finishes:": snoozed with "Until MDM restarts"
 msgid "Download complete is snoozed until MDM restarts"
 msgstr "L’affichage de la fenêtre « Téléchargement terminé » est différé jusqu’au redémarrage de MDM"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": {time} when the snooze ends, like "14:30"
+#. Options, Downloads, under "When a download finishes:": {time} when the snooze ends, like "14:30"
 #. {time} = a time of day (keep the braces as they are)
 msgid "Download complete is snoozed until {time}"
 msgstr "L’affichage de la fenêtre « Téléchargement terminé » est différé jusqu’à {time}"
@@ -5776,6 +5776,11 @@ msgstr "Dans Little Snitch, autorisez Mister Download Manager : choisissez Allow
 #. the network notice's steps (#2545) for OpenSnitch (Linux); {program} = MDM's program file
 msgid "In OpenSnitch, allow {program}: answer Allow when it asks, or change its rule for this program to allow."
 msgstr "Dans OpenSnitch, autorisez {program} : répondez Allow lorsqu’il le demande, ou modifiez sa règle pour autoriser ce programme."
+
+#. text in finishnote.rs
+#. the corner notification of several finished downloads, where one download's folder would be: they were saved in different folders
+msgid "In several folders"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "In the categories: the selected category's menu"
@@ -8790,7 +8795,7 @@ msgstr "Ouvrez Bitdefender → Protection → Pare-feu → Paramètres → Règl
 msgid "Open ESET and press F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Action Allow, Direction Out, Application {program}, then OK."
 msgstr "Ouvrez ESET et appuyez sur F5 (Configuration avancée) → Protections → Protection de l'accès réseau → Pare-feu → Règles → Modifier → Ajouter : Action Autoriser, Direction Sortant, Application {program}, puis OK."
 
-#. text in crashui.rs; button in a dialog box; text in a dialog box; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
+#. text in crashui.rs; button in a dialog box; text in a dialog box; text in finishnote.rs; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
 #. crash report window button: show the report's file in its folder
 #. title of the message when the folder of a downloaded file can't be shown
 #. button that opens the torrent's containing folder in the file manager
@@ -10750,6 +10755,11 @@ msgstr "Afficher une boîte de dialogue et demander quoi faire."
 msgid "Show a download button over videos in browsers"
 msgstr "Afficher un bouton de téléchargement sur les vidéos dans les navigateurs"
 
+#. text in finish.rs; text in settingsnames.rs
+#. Options → Downloads, a choice of "When a download finishes:": a small strip in the corner of the screen says so for a few seconds, instead of the Download complete window
+msgid "Show a notification in the corner"
+msgstr ""
+
 #. button in the download list
 msgid "Show all"
 msgstr "Afficher tout"
@@ -10763,7 +10773,7 @@ msgstr "Afficher tous les téléchargements"
 msgid "Show details >>"
 msgstr "Afficher les détails >>"
 
-#. checkbox in the Options window; checkbox in a download's progress window; text in settingsnames.rs
+#. text in finish.rs; checkbox in a download's progress window; text in settingsnames.rs
 msgid "Show download complete dialog"
 msgstr "Afficher la boîte de dialogue Téléchargement terminé"
 
@@ -10815,6 +10825,11 @@ msgstr "Afficher plus ({n})"
 #. option (radio button) in the Options window
 msgid "Show normally"
 msgstr "Afficher normalement"
+
+#. text in finish.rs
+#. Options → Downloads, a choice of "When a download finishes:": no window and no notification
+msgid "Show nothing"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "Show or hide the preview pane"
@@ -14789,6 +14804,11 @@ msgstr "Quand « Demander avant chaque téléchargement » est désactivé"
 #. tooltip of "Exit MDM when all downloads finish"
 msgid "When a download finishes and nothing else is downloading, waiting in a running queue or waiting for a queue's start time, MDM exits. Torrents that are only sharing don't keep it open, and exiting stops their sharing"
 msgstr "Lorsqu’un téléchargement se termine et que rien d’autre n’est en cours de téléchargement, en attente dans une file d’attente active ou en attente de l’heure de début d’une file, MDM se ferme. Les torrents uniquement en partage ne le maintiennent pas ouvert, et la fermeture arrête leur partage"
+
+#. text in the Options window
+#. Options → Downloads: caption of the list that says how a finished download is announced (its window, a notification in the corner, nothing)
+msgid "When a download finishes:"
+msgstr ""
 
 #. text in sharelimits.rs
 #. Share limits: before the list of what happens once a limit is reached

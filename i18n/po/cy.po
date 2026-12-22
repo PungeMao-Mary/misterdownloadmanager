@@ -4246,17 +4246,17 @@ msgstr "Botwm lawrlwytho: cryno bob amser"
 msgid "Download button: always full"
 msgstr "Botwm lawrlwytho: llawn bob amser"
 
-#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in the Options window
+#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in finishnote.rs; text in the Options window
 msgid "Download complete"
 msgstr "Lawrlwythiad wedi'i gwblhau"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": snoozed with "Until MDM restarts"
+#. Options, Downloads, under "When a download finishes:": snoozed with "Until MDM restarts"
 msgid "Download complete is snoozed until MDM restarts"
 msgstr "Mae lawrlwythiad wedi'i gwblhau wedi'i ohirio nes bydd MDM yn ailgychwyn"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": {time} when the snooze ends, like "14:30"
+#. Options, Downloads, under "When a download finishes:": {time} when the snooze ends, like "14:30"
 #. {time} = a time of day (keep the braces as they are)
 msgid "Download complete is snoozed until {time}"
 msgstr "Mae lawrlwythiad wedi'i gwblhau wedi'i ohirio tan {time}"
@@ -6116,6 +6116,11 @@ msgstr "Yn Little Snitch, caniatewch Mister Download Manager: dewiswch Allow ar 
 #. the network notice's steps (#2545) for OpenSnitch (Linux); {program} = MDM's program file
 msgid "In OpenSnitch, allow {program}: answer Allow when it asks, or change its rule for this program to allow."
 msgstr "Yn OpenSnitch, caniatewch {program}: atebwch Allow pan fydd yn gofyn, neu newidiwch ei reol ar gyfer y rhaglen hon i ganiatáu."
+
+#. text in finishnote.rs
+#. the corner notification of several finished downloads, where one download's folder would be: they were saved in different folders
+msgid "In several folders"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "In the categories: the selected category's menu"
@@ -9130,7 +9135,7 @@ msgstr "Agorwch Bitdefender → Protection → Firewall → Settings → Rules �
 msgid "Open ESET and press F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Action Allow, Direction Out, Application {program}, then OK."
 msgstr "Agorwch ESET a phwyswch F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: gosodwch Action i Allow, Direction i Out, Application i {program}, yna dewiswch OK."
 
-#. text in crashui.rs; button in a dialog box; text in a dialog box; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
+#. text in crashui.rs; button in a dialog box; text in a dialog box; text in finishnote.rs; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
 #. crash report window button: show the report's file in its folder
 #. title of the message when the folder of a downloaded file can't be shown
 #. button that opens the torrent's containing folder in the file manager
@@ -11090,6 +11095,11 @@ msgstr "Dangos blwch deialog a gofyn beth i'w wneud."
 msgid "Show a download button over videos in browsers"
 msgstr "Dangos botwm lawrlwytho dros fideos mewn porwyr"
 
+#. text in finish.rs; text in settingsnames.rs
+#. Options → Downloads, a choice of "When a download finishes:": a small strip in the corner of the screen says so for a few seconds, instead of the Download complete window
+msgid "Show a notification in the corner"
+msgstr ""
+
 #. button in the download list
 msgid "Show all"
 msgstr "Dangos popeth"
@@ -11103,7 +11113,7 @@ msgstr "Dangos pob lawrlwythiad"
 msgid "Show details >>"
 msgstr "Dangos manylion >>"
 
-#. checkbox in the Options window; checkbox in a download's progress window; text in settingsnames.rs
+#. text in finish.rs; checkbox in a download's progress window; text in settingsnames.rs
 msgid "Show download complete dialog"
 msgstr "Dangos blwch deialog lawrlwytho wedi'i gwblhau"
 
@@ -11155,6 +11165,11 @@ msgstr "Dangos mwy ({n})"
 #. option (radio button) in the Options window
 msgid "Show normally"
 msgstr "Dangos fel arfer"
+
+#. text in finish.rs
+#. Options → Downloads, a choice of "When a download finishes:": no window and no notification
+msgid "Show nothing"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "Show or hide the preview pane"
@@ -15129,6 +15144,11 @@ msgstr "Pan fydd \"Gofyn cyn pob lawrlwythiad\" i ffwrdd"
 #. tooltip of "Exit MDM when all downloads finish"
 msgid "When a download finishes and nothing else is downloading, waiting in a running queue or waiting for a queue's start time, MDM exits. Torrents that are only sharing don't keep it open, and exiting stops their sharing"
 msgstr "Pan fydd lawrlwythiad yn gorffen a dim arall yn lawrlwytho, yn aros mewn ciw sy'n rhedeg neu'n aros am amser cychwyn ciw, bydd MDM yn cau. Nid yw torrents sy'n rhannu'n unig yn ei gadw ar agor, ac mae cau yn atal eu rhannu"
+
+#. text in the Options window
+#. Options → Downloads: caption of the list that says how a finished download is announced (its window, a notification in the corner, nothing)
+msgid "When a download finishes:"
+msgstr ""
 
 #. text in sharelimits.rs
 #. Share limits: before the list of what happens once a limit is reached

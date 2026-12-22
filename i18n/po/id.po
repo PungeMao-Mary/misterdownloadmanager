@@ -3821,17 +3821,17 @@ msgstr "Tombol unduh: selalu ringkas"
 msgid "Download button: always full"
 msgstr "Tombol unduh: selalu penuh"
 
-#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in the Options window
+#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in finishnote.rs; text in the Options window
 msgid "Download complete"
 msgstr "Unduhan selesai"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": snoozed with "Until MDM restarts"
+#. Options, Downloads, under "When a download finishes:": snoozed with "Until MDM restarts"
 msgid "Download complete is snoozed until MDM restarts"
 msgstr "Jendela unduhan selesai ditunda hingga MDM dimulai ulang"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": {time} when the snooze ends, like "14:30"
+#. Options, Downloads, under "When a download finishes:": {time} when the snooze ends, like "14:30"
 #. {time} = a time of day (keep the braces as they are)
 msgid "Download complete is snoozed until {time}"
 msgstr "Jendela unduhan selesai ditunda hingga {time}"
@@ -5691,6 +5691,11 @@ msgstr "Di Little Snitch, izinkan Mister Download Manager: pilih Allow untuk kon
 #. the network notice's steps (#2545) for OpenSnitch (Linux); {program} = MDM's program file
 msgid "In OpenSnitch, allow {program}: answer Allow when it asks, or change its rule for this program to allow."
 msgstr "Di OpenSnitch, izinkan {program}: jawab Allow saat diminta, atau ubah aturannya untuk program ini agar mengizinkan koneksi."
+
+#. text in finishnote.rs
+#. the corner notification of several finished downloads, where one download's folder would be: they were saved in different folders
+msgid "In several folders"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "In the categories: the selected category's menu"
@@ -8705,7 +8710,7 @@ msgstr "Buka Bitdefender → Protection → Firewall → Settings → Rules → 
 msgid "Open ESET and press F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Action Allow, Direction Out, Application {program}, then OK."
 msgstr "Buka ESET dan tekan F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Tindakan Allow, Arah Out, Aplikasi {program}, lalu OK."
 
-#. text in crashui.rs; button in a dialog box; text in a dialog box; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
+#. text in crashui.rs; button in a dialog box; text in a dialog box; text in finishnote.rs; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
 #. crash report window button: show the report's file in its folder
 #. title of the message when the folder of a downloaded file can't be shown
 #. button that opens the torrent's containing folder in the file manager
@@ -10665,6 +10670,11 @@ msgstr "Tampilkan dialog dan tanyakan apa yang harus dilakukan."
 msgid "Show a download button over videos in browsers"
 msgstr "Tampilkan tombol unduh di atas video di browser"
 
+#. text in finish.rs; text in settingsnames.rs
+#. Options → Downloads, a choice of "When a download finishes:": a small strip in the corner of the screen says so for a few seconds, instead of the Download complete window
+msgid "Show a notification in the corner"
+msgstr ""
+
 #. button in the download list
 msgid "Show all"
 msgstr "Tampilkan semua"
@@ -10678,7 +10688,7 @@ msgstr "Tampilkan semua unduhan"
 msgid "Show details >>"
 msgstr "Tampilkan detail >>"
 
-#. checkbox in the Options window; checkbox in a download's progress window; text in settingsnames.rs
+#. text in finish.rs; checkbox in a download's progress window; text in settingsnames.rs
 msgid "Show download complete dialog"
 msgstr "Tampilkan dialog setelah unduhan selesai"
 
@@ -10730,6 +10740,11 @@ msgstr "Tampilkan lebih banyak ({n})"
 #. option (radio button) in the Options window
 msgid "Show normally"
 msgstr "Tampilkan normal"
+
+#. text in finish.rs
+#. Options → Downloads, a choice of "When a download finishes:": no window and no notification
+msgid "Show nothing"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "Show or hide the preview pane"
@@ -14704,6 +14719,11 @@ msgstr "Saat \"Tanyakan sebelum setiap unduhan\" mati"
 #. tooltip of "Exit MDM when all downloads finish"
 msgid "When a download finishes and nothing else is downloading, waiting in a running queue or waiting for a queue's start time, MDM exits. Torrents that are only sharing don't keep it open, and exiting stops their sharing"
 msgstr "Saat sebuah unduhan selesai dan tidak ada lagi yang sedang diunduh, menunggu dalam antrean yang berjalan, atau menunggu waktu mulai antrean, MDM akan keluar. Torrent yang hanya membagikan tidak akan membuatnya tetap terbuka, dan keluar akan menghentikan pembagiannya"
+
+#. text in the Options window
+#. Options → Downloads: caption of the list that says how a finished download is announced (its window, a notification in the corner, nothing)
+msgid "When a download finishes:"
+msgstr ""
 
 #. text in sharelimits.rs
 #. Share limits: before the list of what happens once a limit is reached

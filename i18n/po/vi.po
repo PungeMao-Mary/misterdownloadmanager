@@ -3814,17 +3814,17 @@ msgstr "Nút tải xuống: luôn thu gọn"
 msgid "Download button: always full"
 msgstr "Nút tải xuống: luôn đầy đủ"
 
-#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in the Options window
+#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in finishnote.rs; text in the Options window
 msgid "Download complete"
 msgstr "Tải xuống hoàn tất"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": snoozed with "Until MDM restarts"
+#. Options, Downloads, under "When a download finishes:": snoozed with "Until MDM restarts"
 msgid "Download complete is snoozed until MDM restarts"
 msgstr "Hộp thoại Tải xuống hoàn tất bị tạm dừng cho đến khi MDM khởi động lại"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": {time} when the snooze ends, like "14:30"
+#. Options, Downloads, under "When a download finishes:": {time} when the snooze ends, like "14:30"
 #. {time} = a time of day (keep the braces as they are)
 msgid "Download complete is snoozed until {time}"
 msgstr "Hộp thoại Tải xuống hoàn tất bị tạm dừng cho đến {time}"
@@ -5684,6 +5684,11 @@ msgstr "Trong Little Snitch, cho phép Mister Download Manager: chọn Allow cho
 #. the network notice's steps (#2545) for OpenSnitch (Linux); {program} = MDM's program file
 msgid "In OpenSnitch, allow {program}: answer Allow when it asks, or change its rule for this program to allow."
 msgstr "Trong OpenSnitch, cho phép {program}: chọn Allow khi được hỏi hoặc đổi quy tắc cho chương trình này thành allow."
+
+#. text in finishnote.rs
+#. the corner notification of several finished downloads, where one download's folder would be: they were saved in different folders
+msgid "In several folders"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "In the categories: the selected category's menu"
@@ -8698,7 +8703,7 @@ msgstr "Mở Bitdefender → Protection → Firewall → Settings → Rules → 
 msgid "Open ESET and press F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Action Allow, Direction Out, Application {program}, then OK."
 msgstr "Mở ESET và nhấn F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Action chọn Allow, Direction chọn Out, Application chọn {program}, sau đó chọn OK."
 
-#. text in crashui.rs; button in a dialog box; text in a dialog box; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
+#. text in crashui.rs; button in a dialog box; text in a dialog box; text in finishnote.rs; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
 #. crash report window button: show the report's file in its folder
 #. title of the message when the folder of a downloaded file can't be shown
 #. button that opens the torrent's containing folder in the file manager
@@ -10658,6 +10663,11 @@ msgstr "Hiển thị hộp thoại và hỏi phải làm gì."
 msgid "Show a download button over videos in browsers"
 msgstr "Hiển thị nút tải xuống trên video trong trình duyệt"
 
+#. text in finish.rs; text in settingsnames.rs
+#. Options → Downloads, a choice of "When a download finishes:": a small strip in the corner of the screen says so for a few seconds, instead of the Download complete window
+msgid "Show a notification in the corner"
+msgstr ""
+
 #. button in the download list
 msgid "Show all"
 msgstr "Hiển thị tất cả"
@@ -10671,7 +10681,7 @@ msgstr "Hiển thị tất cả các bản tải xuống"
 msgid "Show details >>"
 msgstr "Hiển thị chi tiết >>"
 
-#. checkbox in the Options window; checkbox in a download's progress window; text in settingsnames.rs
+#. text in finish.rs; checkbox in a download's progress window; text in settingsnames.rs
 msgid "Show download complete dialog"
 msgstr "Hiển thị hộp thoại hoàn tất tải xuống"
 
@@ -10723,6 +10733,11 @@ msgstr "Hiển thị thêm ({n})"
 #. option (radio button) in the Options window
 msgid "Show normally"
 msgstr "Hiển thị bình thường"
+
+#. text in finish.rs
+#. Options → Downloads, a choice of "When a download finishes:": no window and no notification
+msgid "Show nothing"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "Show or hide the preview pane"
@@ -14697,6 +14712,11 @@ msgstr "Khi “Hỏi trước mỗi lần tải xuống” tắt"
 #. tooltip of "Exit MDM when all downloads finish"
 msgid "When a download finishes and nothing else is downloading, waiting in a running queue or waiting for a queue's start time, MDM exits. Torrents that are only sharing don't keep it open, and exiting stops their sharing"
 msgstr "Khi quá trình tải xuống hoàn tất và không còn mục nào khác đang tải, đang chờ trong hàng đợi đang chạy hoặc chờ đến giờ bắt đầu của hàng đợi, MDM sẽ thoát. Các torrent chỉ đang chia sẻ sẽ không giữ ứng dụng mở và việc thoát sẽ dừng chia sẻ"
+
+#. text in the Options window
+#. Options → Downloads: caption of the list that says how a finished download is announced (its window, a notification in the corner, nothing)
+msgid "When a download finishes:"
+msgstr ""
 
 #. text in sharelimits.rs
 #. Share limits: before the list of what happens once a limit is reached

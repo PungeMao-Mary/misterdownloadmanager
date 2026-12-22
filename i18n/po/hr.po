@@ -3991,17 +3991,17 @@ msgstr "Gumb za preuzimanje: uvijek sažet"
 msgid "Download button: always full"
 msgstr "Gumb za preuzimanje: uvijek puni"
 
-#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in the Options window
+#. text in android/notices.rs; window title in a dialog box; text in a dialog box; text in finishnote.rs; text in the Options window
 msgid "Download complete"
 msgstr "Preuzimanje dovršeno"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": snoozed with "Until MDM restarts"
+#. Options, Downloads, under "When a download finishes:": snoozed with "Until MDM restarts"
 msgid "Download complete is snoozed until MDM restarts"
 msgstr "Dijalog „Preuzimanje dovršeno” odgođen je do ponovnog pokretanja MDM-a"
 
 #. text in the Options window
-#. Options, Downloads, under "Show download complete dialog": {time} when the snooze ends, like "14:30"
+#. Options, Downloads, under "When a download finishes:": {time} when the snooze ends, like "14:30"
 #. {time} = a time of day (keep the braces as they are)
 msgid "Download complete is snoozed until {time}"
 msgstr "Dijalog „Preuzimanje dovršeno” odgođen je do {time}"
@@ -5861,6 +5861,11 @@ msgstr "U programu Little Snitch dopustite Mister Download Manager: odaberite Al
 #. the network notice's steps (#2545) for OpenSnitch (Linux); {program} = MDM's program file
 msgid "In OpenSnitch, allow {program}: answer Allow when it asks, or change its rule for this program to allow."
 msgstr "U programu OpenSnitch dopustite {program}: odaberite Allow kada se pojavi upit ili promijenite pravilo za ovaj program tako da ga dopustite."
+
+#. text in finishnote.rs
+#. the corner notification of several finished downloads, where one download's folder would be: they were saved in different folders
+msgid "In several folders"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "In the categories: the selected category's menu"
@@ -8875,7 +8880,7 @@ msgstr "Otvorite Bitdefender → Protection → Firewall → Settings → Rules 
 msgid "Open ESET and press F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Action Allow, Direction Out, Application {program}, then OK."
 msgstr "Otvorite ESET i pritisnite F5 (Advanced setup) → Protections → Network access protection → Firewall → Rules → Edit → Add: Action Allow, Direction Out, Application {program}, a zatim U redu."
 
-#. text in crashui.rs; button in a dialog box; text in a dialog box; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
+#. text in crashui.rs; button in a dialog box; text in a dialog box; text in finishnote.rs; text in moved.rs; text in phonedl.rs; text in a download's progress window; text in startcheck.rs; button in torrentfiles.rs; text in torrentfiles.rs
 #. crash report window button: show the report's file in its folder
 #. title of the message when the folder of a downloaded file can't be shown
 #. button that opens the torrent's containing folder in the file manager
@@ -10835,6 +10840,11 @@ msgstr "Prikaži dijaloški okvir i pitajte što učiniti."
 msgid "Show a download button over videos in browsers"
 msgstr "Prikaži gumb za preuzimanje iznad videozapisa u preglednicima"
 
+#. text in finish.rs; text in settingsnames.rs
+#. Options → Downloads, a choice of "When a download finishes:": a small strip in the corner of the screen says so for a few seconds, instead of the Download complete window
+msgid "Show a notification in the corner"
+msgstr ""
+
 #. button in the download list
 msgid "Show all"
 msgstr "Prikaži sve"
@@ -10848,7 +10858,7 @@ msgstr "Prikaži sva preuzimanja"
 msgid "Show details >>"
 msgstr "Prikaži pojedinosti >>"
 
-#. checkbox in the Options window; checkbox in a download's progress window; text in settingsnames.rs
+#. text in finish.rs; checkbox in a download's progress window; text in settingsnames.rs
 msgid "Show download complete dialog"
 msgstr "Prikaži dijaloški okvir dovršenog preuzimanja"
 
@@ -10900,6 +10910,11 @@ msgstr "Prikaži više ({n})"
 #. option (radio button) in the Options window
 msgid "Show normally"
 msgstr "Prikaži normalno"
+
+#. text in finish.rs
+#. Options → Downloads, a choice of "When a download finishes:": no window and no notification
+msgid "Show nothing"
+msgstr ""
 
 #. what a keyboard shortcut does in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 msgid "Show or hide the preview pane"
@@ -14874,6 +14889,11 @@ msgstr "Kada je „Pitaj prije svakog preuzimanja” isključeno"
 #. tooltip of "Exit MDM when all downloads finish"
 msgid "When a download finishes and nothing else is downloading, waiting in a running queue or waiting for a queue's start time, MDM exits. Torrents that are only sharing don't keep it open, and exiting stops their sharing"
 msgstr "Kada preuzimanje završi i ništa se drugo ne preuzima, ne čeka u aktivnom redu čekanja niti čeka vrijeme početka reda čekanja, MDM se zatvara. Torrenti koji samo dijele sadržaj neće ga držati otvorenim, a zatvaranje prekida njihovo dijeljenje"
+
+#. text in the Options window
+#. Options → Downloads: caption of the list that says how a finished download is announced (its window, a notification in the corner, nothing)
+msgid "When a download finishes:"
+msgstr ""
 
 #. text in sharelimits.rs
 #. Share limits: before the list of what happens once a limit is reached
