@@ -63,7 +63,7 @@ Downloads added together, such as a playlist, a batch or the links you start fro
 To see fewer of them:
 
 - **Snooze**, in either window, keeps them away **For 30 minutes**, **For 1 hour**, **For 8 hours** or **Until MDM restarts**. The **Downloads** page says until when, with **Resume now**.
-- **Don't show this dialog again**, ticked before you close either window, chooses **Show nothing** for you, for every download. Choose **Show download complete dialog** again to have them back.
+- **Don't show this dialog again**, ticked before you close either window, chooses **Show nothing** for you, for every download. If the window came only because you ticked **Show download complete dialog** in that download's progress window, your choice in Options stays as it is. Choose **Show download complete dialog** again to have them back.
 
 ## Keep the windows from interrupting a game or a film
 

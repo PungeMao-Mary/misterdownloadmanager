@@ -897,6 +897,16 @@ impl Settings {
         self.show_complete = how == Announce::Dialog;
         self.complete_notification = how == Announce::Notification;
     }
+
+    /// "Don't show this dialog again" in Download complete: nothing more, where the dialog is the
+    /// choice (also when an older MDM turned it back on beside the notification). A dialog that
+    /// came by one file's own box leaves the choice as it is: there is no other to turn off.
+    pub fn no_complete_dialog(&mut self) {
+        use crate::finish::Announce;
+        if self.announce() == Announce::Dialog {
+            self.set_announce(Announce::Nothing);
+        }
+    }
 }
 
 impl Settings {
@@ -2183,6 +2193,28 @@ mod tests {
             // It keeps the key it doesn't know; its box ticked there is the dialog here.
             file["show_complete"] = serde_json::json!(true);
             assert_eq!(read(file).announce(), Announce::Dialog);
+        }
+    }
+
+    /// "Don't show this dialog again" chooses "Show nothing" where the dialog was the choice,
+    /// and leaves another choice (the dialog came by the file's own box) as it is.
+    #[test]
+    fn no_more_complete_dialogs_is_nothing_and_keeps_another_choice() {
+        use crate::finish::Announce;
+        for (dialog, notification, then) in [
+            (true, false, Announce::Nothing),
+            // An older MDM turned the dialog back on beside the notification.
+            (true, true, Announce::Nothing),
+            (false, true, Announce::Notification),
+            (false, false, Announce::Nothing),
+        ] {
+            let mut s = Settings {
+                show_complete: dialog,
+                complete_notification: notification,
+                ..Settings::default()
+            };
+            s.no_complete_dialog();
+            assert_eq!(s.announce(), then, "{dialog}, {notification}");
         }
     }
 

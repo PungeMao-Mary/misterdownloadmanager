@@ -22335,7 +22335,7 @@ impl App {
                 Outcome::Open => keep.push(c),
                 Outcome::Done(()) | Outcome::Closed => {
                     if c.dont_show {
-                        self.settings.show_complete = false;
+                        self.settings.no_complete_dialog();
                         self.dirty = true;
                     }
                     if let Some(choice) = c.snooze {
@@ -22358,7 +22358,7 @@ impl App {
                 continue;
             }
             if g.dont_show {
-                self.settings.show_complete = false;
+                self.settings.no_complete_dialog();
                 self.dirty = true;
             }
             if let Some(choice) = g.snooze {
