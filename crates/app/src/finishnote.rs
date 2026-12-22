@@ -311,12 +311,18 @@ impl Note {
                 }
             }
             Told::Several(g, _) => {
-                let rc = winui::text_font(&p, bold, x, y1, &first, winui::TEXT());
+                let first = winui::ellipsize_middle(&p, &bold, &first, right - x);
+                winui::text_font(&p, bold, x, y1, &first, winui::TEXT());
+                let (rc, _) = winui::text_fit(&p, x, y2, &second, winui::TEXT(), right);
+                // After the size, where a long translation has the room.
                 if let Some(failed) = g.counts().1 {
-                    let x = gap(x + rc.width(), y1);
-                    winui::text_fit(&p, x, y1, &failed, winui::ERROR(), right);
+                    let x = if second.is_empty() {
+                        x
+                    } else {
+                        gap(x + rc.width(), y2)
+                    };
+                    winui::text_fit(&p, x, y2, &failed, winui::ERROR(), right);
                 }
-                winui::text_fit(&p, x, y2, &second, winui::TEXT(), right);
             }
         }
         let folder = winui::ellipsize_middle(&p, &winui::tahoma(), &folder, right - x);
