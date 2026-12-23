@@ -1846,7 +1846,7 @@ async fn probe_kept_with(
             .await?;
         // A browser's User-Agent refused (#372): asked once more as MDM, and over the other family
         // too when it is refused so again (a site that refuses both at once).
-        let (got, asked) = match asked {
+        let (mut got, mut asked) = match asked {
             Err(e) if agent_refused(&e) && first_opts.agent_fallback.is_some() => {
                 let mut plain = opts.clone();
                 plain.user_agent = opts.agent_fallback.clone().unwrap_or_default();
@@ -1868,6 +1868,32 @@ async fn probe_kept_with(
             }
             asked => (looked, asked),
         };
+        if let Err(ref e) = asked
+            && agent_refused(e)
+            && let Some(no_ref) = without_cross_site_referer(&headers, &target)
+        {
+            let retry_opts = if first_opts.agent_fallback.is_some() {
+                let mut plain = opts.clone();
+                plain.user_agent = opts.agent_fallback.clone().unwrap_or_default();
+                plain
+            } else {
+                first_opts.clone()
+            };
+            let retry = get(
+                &got,
+                target.clone(),
+                no_ref,
+                opts.post.as_ref(),
+                retry_opts.site_agent(),
+                expects,
+                retry_opts.cookie_jar.as_deref(),
+                cancel,
+            )
+            .await;
+            if retry.is_ok() {
+                asked = retry;
+            }
+        }
         client = got;
         match asked {
             Ok((resp, headers, took)) => (Head::of(&resp), Body::Http(resp), None, headers, took),
@@ -5748,7 +5774,7 @@ impl FirstAsk<'_> {
         let (client0, first) = self
             .over_other_family(opts, url, headers, client0, first, by)
             .await?;
-        match first {
+        let (mut out_client, mut out_first, used_mdm) = match first {
             Err(e) if agent_refused(&e) && opts.agent_fallback.is_some() => {
                 // #372: the rest of the download goes as MDM too.
                 opts.user_agent = opts.agent_fallback.take().unwrap_or_default();
@@ -5765,10 +5791,28 @@ impl FirstAsk<'_> {
                 let (client1, first) = self
                     .over_other_family(opts, url, headers, client1, first, by)
                     .await?;
-                Ok((client1, first, true))
+                (client1, first, true)
             }
-            first => Ok((client0, first, false)),
+            first => (client0, first, false),
+        };
+        if let Err(ref e) = out_first
+            && agent_refused(e)
+            && let Some(no_ref) = without_cross_site_referer(headers, url)
+        {
+            shared.event("The server refused a cross-site Referer; retrying without Referer");
+            let (retry, by) = noting_refuser(first_get(
+                &out_client, url, &no_ref, opts, expects, shared, cancel, None,
+            ))
+            .await;
+            let (c2, retry) = self
+                .over_other_family(opts, url, &no_ref, out_client, retry, by)
+                .await?;
+            out_client = c2;
+            if retry.is_ok() {
+                out_first = retry;
+            }
         }
+        Ok((out_client, out_first, used_mdm))
     }
 
     /// `first` (asked through `client`), or when it is a plain 403 (or a 401 without a login,
@@ -5870,6 +5914,34 @@ fn family_refused(e: &Error) -> bool {
 
 /// A plain 403, which a browser's User-Agent may have brought on (#372). A site's bot check
 /// isn't asked again as MDM: it gets one try the way a browser connects (`browser_first`).
+/// When a `HeaderMap` carries a `Referer` whose host differs from `url`'s host, returns a clone
+/// without `Referer` (and without `Origin` if also cross-site) so anti-hotlink CDNs that reject
+/// third-party player Referers (e.g., kuwo.cn) can be retried once cleanly.
+fn without_cross_site_referer(headers: &HeaderMap, url: &Url) -> Option<HeaderMap> {
+    let target_host = url.host_str()?;
+    let ref_host = headers
+        .get(header::REFERER)?
+        .to_str()
+        .ok()
+        .and_then(|r| Url::parse(r).ok())
+        .and_then(|u| u.host_str().map(str::to_owned))?;
+    if ref_host.eq_ignore_ascii_case(target_host) {
+        return None;
+    }
+    let mut next = headers.clone();
+    next.remove(header::REFERER);
+    if let Some(orig_host) = next
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| Url::parse(s).ok())
+        .and_then(|u| u.host_str().map(str::to_owned))
+        && !orig_host.eq_ignore_ascii_case(target_host)
+    {
+        next.remove(header::ORIGIN);
+    }
+    Some(next)
+}
+
 fn agent_refused(e: &Error) -> bool {
     matches!(e, Error::Status(s) if s.as_u16() == 403)
 }
@@ -11031,5 +11103,31 @@ mod end_check_tests {
                 EndSays::Unknown
             );
         }
+    }
+
+    #[test]
+    fn cross_site_referer_and_origin_are_stripped_on_retry() {
+        let target = Url::parse("https://kw-er.kuwo.cn/track/a.mp3").unwrap();
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::REFERER,
+            HeaderValue::from_static("https://www.gequbao.com/music/448758"),
+        );
+        h.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://www.gequbao.com"),
+        );
+        let stripped = without_cross_site_referer(&h, &target).expect("should strip cross-site");
+        assert!(stripped.get(header::REFERER).is_none());
+        assert!(stripped.get(header::ORIGIN).is_none());
+
+        let mut same = HeaderMap::new();
+        same.insert(
+            header::REFERER,
+            HeaderValue::from_static("https://kw-er.kuwo.cn/player"),
+        );
+        assert!(without_cross_site_referer(&same, &target).is_none());
+
+        assert!(without_cross_site_referer(&HeaderMap::new(), &target).is_none());
     }
 }
