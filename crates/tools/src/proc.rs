@@ -1730,6 +1730,9 @@ pub fn ytdlp_info(
     certs(&mut cmd, SYSTEM_CERTS.load(Ordering::Relaxed));
     cmd.args(UTF8);
     cmd.args(route);
+    if is_captured_playlist_url(url) {
+        cmd.arg("--enable-file-urls");
+    }
     cmd.arg("--load-info-json");
     cmd.arg(info);
     Ok(cmd)
