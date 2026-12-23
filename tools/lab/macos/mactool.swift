@@ -8,6 +8,7 @@
 //   mactool click <x> <y> [right]    a click at that point (screen points, top left 0,0)
 //   mactool move <x> <y>             the pointer there
 //   mactool key <code> [cmd]         a key press (virtual key code: 53 Escape, 36 Return)
+//   mactool hold <code> <n>          a key held down until it has repeated n times
 //   mactool access                   what this process may do (screen capture, events, AX)
 //   mactool activate <pid>           that app in front
 //   mactool appearance <dark|light>  the system's appearance (the global preference, then the
@@ -116,6 +117,17 @@ func key(_ code: UInt16, command: Bool) {
     post(up)
 }
 
+func hold(_ code: UInt16, repeats: Int) {
+    let src = CGEventSource(stateID: .hidSystemState)
+    for i in 0...repeats {
+        let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: true)
+        down?.setIntegerValueField(.keyboardEventAutorepeat, value: i == 0 ? 0 : 1)
+        post(down)
+        usleep(i == 0 ? 500_000 : 90_000)
+    }
+    post(CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: false))
+}
+
 func appearance(dark: Bool) {
     let name = "AppleInterfaceStyle" as CFString
     CFPreferencesSetValue(name, dark ? ("Dark" as CFString) : nil, kCFPreferencesAnyApplication,
@@ -142,6 +154,8 @@ case "move":
     move(Double(arg(2)) ?? 0, Double(arg(3)) ?? 0)
 case "key":
     key(UInt16(arg(2)) ?? 53, command: arg(3) == "cmd")
+case "hold":
+    hold(UInt16(arg(2)) ?? 49, repeats: Int(arg(3)) ?? 5)
 case "access":
     say("screen capture: \(CGPreflightScreenCaptureAccess())")
     say("post events: \(CGPreflightPostEventAccess())")

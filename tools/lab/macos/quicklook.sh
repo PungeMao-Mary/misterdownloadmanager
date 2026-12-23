@@ -1,0 +1,102 @@
+# Quick Look (crates/app/src/quicklook.rs), checked with real keys and the system's real panel:
+# sourced by verify.sh, with the lab server running. MDM's log says which file the panel itself
+# names as its current one ("Quick Look: shows", from currentPreviewItem) and when it closed.
+# Pictures: <out>/quicklook-*.png.
+SPACE=49; ESC=53; HOME_KEY=115; DOWN=125
+
+ql_main() {
+  local DATA="$WORK/ql-data" DL="$WORK/ql-Downloads" first second
+  mdm_settings "$DATA" "$DL" follow '"show_complete":false'
+  mdm_start "$OUT/mdm-stdout-ql.log" || { check FAIL "Quick Look: MDM started"; return; }
+  # A space and letters of other alphabets in the names.
+  mdm /d "$BASE/gen/4K/%C3%9Cbersicht%20%E6%97%A5%E6%9C%AC%201.txt" /p "$DL" /n
+  first=$(ql_file '*1.txt') || { check FAIL "Quick Look: the first file downloaded"; mdm_exit; return; }
+  mdm /d "$BASE/gen/4K/Notes%20%D8%B9%D8%B1%D8%A8%D9%8A%202.txt" /p "$DL" /n
+  second=$(ql_file '*2.txt') || { check FAIL "Quick Look: the second file downloaded"; mdm_exit; return; }
+  # Something to read in the pictures, in the lab server's bytes' place.
+  printf 'The first file\n\nOpened with Space from the download list.\n' >"$first"
+  printf 'The second file\n\nReached with an arrow key.\n' >"$second"
+  sleep 2; park
+
+  ql_key "$HOME_KEY"; ql_key "$SPACE"
+  local shown other
+  shown=$(ql_shows 1)
+  case "$shown" in
+    "$(nfc "$first")") other=$second ;;
+    "$(nfc "$second")") other=$first ;;
+    *) check FAIL "Quick Look: Space opened the panel for the selected file (it says: '$shown')"
+       grep -rh 'Quick Look' "$DATA/logs" | tail -5; mt windows "$PID" >"$OUT/quicklook-windows.txt"
+       screen "$OUT/quicklook-fail.png"; mdm_exit; return ;;
+  esac
+  check PASS "Quick Look: Space opened the system's panel, whose current file is $(basename "$shown")"
+  sleep 1.5; screen "$OUT/quicklook-light.png"; mt windows "$PID" >"$OUT/quicklook-windows.txt"
+
+  ql_key "$DOWN"
+  ql_is "$(ql_shows 2)" "$(nfc "$other")" "Down, in the panel, took it to the next file"
+  sleep 1; screen "$OUT/quicklook-next.png"
+  ql_key "$SPACE"
+  ql_is "$(ql_closed 1)" yes "Space closed it"
+  ql_key "$SPACE"
+  ql_is "$(ql_shows 3)" "$(nfc "$other")" "Space again opened the same row's file: the list has its keys back"
+  ql_key "$ESC"
+  ql_is "$(ql_closed 2)" yes "Esc closed it"
+  ql_is "$([ -n "$(bounds "$MAIN")" ] && echo yes)" yes "the main window is still there after Esc"
+
+  # Held down: opened once, not closed and opened by the key's repeats.
+  mt activate "$PID" >/dev/null; sleep 0.3; mt hold "$SPACE" 12; sleep 1.5
+  ql_is "$(ql_count 'Quick Look: shows') opened, $(ql_count 'Quick Look: closed') closed" "4 opened, 2 closed" "a held Space opened it once"
+  # Its file deleted while it shows.
+  rm -f "$other"
+  ql_is "$(ql_closed 3)" yes "it closed after its file was deleted"
+  ql_key "$SPACE"; sleep 2
+  ql_is "$(ql_count 'Quick Look: shows')" 4 "Space on the deleted file opened nothing"
+
+  # Dark, and the keys' list in Help.
+  mt appearance dark; sleep 2
+  ql_key "$HOME_KEY"; ql_key "$SPACE"
+  [ "$(ql_count 'Quick Look: shows')" = 4 ] && { sleep 1; ql_key "$DOWN"; ql_key "$SPACE"; }
+  ql_is "$(ql_shows 5)" "$(nfc "$shown")" "the other file opened, in dark"
+  sleep 1.5; screen "$OUT/quicklook-dark.png"
+  ql_key "$ESC"; ql_closed 4 >/dev/null
+  mt appearance light; sleep 2
+  local keys
+  if keys=$(opened mdm /show shortcuts); then sleep 2; park; shoot "$keys" "$OUT/shortcuts.png"; fi
+  if mdm_exit; then check PASS "Quick Look: /exit quit MDM in $EXIT_SECONDS s after it"; else check FAIL "Quick Look: /exit quit MDM: $EXIT_SECONDS"; fi
+  mkdir -p "$OUT/logs-quicklook"; cp -R "$DATA/logs/." "$OUT/logs-quicklook/" 2>/dev/null
+}
+
+# A key for the window in front of MDM's (the panel, while it is open).
+ql_key() { mt activate "$PID" >/dev/null; sleep 0.4; mt key "$1"; sleep 0.8; }
+ql_count() { cat "$DATA"/logs/* 2>/dev/null | grep -c "$1"; }
+# A finished download under $DL by its name's pattern, within 30 s.
+ql_file() {
+  local f
+  for _ in $(seq 60); do
+    f=$(find "$DL" -name "$1" 2>/dev/null | head -1)
+    [ -n "$f" ] && { echo "$f"; return 0; }
+    sleep 0.5
+  done
+  return 1
+}
+# One spelling of accented letters (macOS's paths may have them in two parts).
+nfc() { python3 -c 'import sys, unicodedata; print(unicodedata.normalize("NFC", sys.argv[1]))' "$1"; }
+# The file of the panel's <n>th "shows" line, within 10 s; empty when there is none.
+ql_shows() {
+  for _ in $(seq 20); do
+    [ "$(ql_count 'Quick Look: shows')" -ge "$1" ] && break
+    sleep 0.5
+  done
+  nfc "$(cat "$DATA"/logs/* 2>/dev/null | grep 'Quick Look: shows' | sed -n "$1p" | sed -e 's/.*Quick Look: shows "//' -e 's/"$//')"
+}
+ql_closed() { # yes once it closed <n> times, within 10 s
+  for _ in $(seq 20); do
+    [ "$(ql_count 'Quick Look: closed')" -ge "$1" ] && { echo yes; return; }
+    sleep 0.5
+  done
+  echo no
+}
+ql_is() { # <what was seen> <what should be> <text>
+  if [ "$1" = "$2" ]; then check PASS "Quick Look: $3"; else check FAIL "Quick Look: $3 (seen: '$1', not '$2')"; fi
+}
+
+ql_main

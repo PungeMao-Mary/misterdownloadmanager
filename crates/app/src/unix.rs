@@ -11225,7 +11225,8 @@ pub mod quick_look {
             // SAFETY: the panel is the controller's now, which is what a reload asks for.
             unsafe { panel.reloadData() };
             // The panel's own word for it, which the macOS checks read (tools/lab/macos).
-            tracing::info!("Quick Look: shows {:?}", current(&panel));
+            let shows = current(&panel).unwrap_or_default();
+            tracing::info!("Quick Look: shows \"{shows}\"");
             true
         }
 
