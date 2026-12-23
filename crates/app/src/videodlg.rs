@@ -1632,8 +1632,10 @@ impl VideoDialog {
             self.focused = true;
         }
         let busy = self.lookup.is_some() || self.shared.is_some() || self.install.is_some();
-        let page_ok =
-            url::Url::parse(self.page.trim()).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+        let page_ok = url::Url::parse(self.page.trim()).is_ok_and(|u| {
+            matches!(u.scheme(), "http" | "https")
+                || mdm_tools::proc::is_captured_playlist_url(self.page.trim())
+        });
         let can_look = page_ok && !busy && ytdlp.is_some();
         let look = winui::button(
             ui,

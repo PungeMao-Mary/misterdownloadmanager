@@ -847,6 +847,26 @@ pub fn gallery_dl(
 
 /// Text that may go into an argument list: no line breaks or NUL (they would let a page title
 /// or URL smuggle in options or split a line-based protocol).
+pub fn is_captured_playlist_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "file" {
+        return false;
+    }
+    let Ok(path) = parsed.to_file_path() else {
+        return false;
+    };
+    if path.extension().and_then(|e| e.to_str()) != Some("m3u8") {
+        return false;
+    }
+    let Some(dir) = crate::tools_dir() else {
+        return false;
+    };
+    let expected = dir.join("playlists");
+    path.parent() == Some(expected.as_path())
+}
+
 pub fn safe(s: &str) -> Result<&str, ProcError> {
     if s.contains(['\r', '\n', '\0']) {
         Err(ProcError::BadArgument)
@@ -1678,6 +1698,9 @@ pub fn ytdlp(
     certs(&mut cmd, SYSTEM_CERTS.load(Ordering::Relaxed));
     cmd.args(UTF8);
     cmd.args(route);
+    if is_captured_playlist_url(url) {
+        cmd.arg("--enable-file-urls");
+    }
     cmd.arg("--");
     cmd.arg(safe(url)?);
     Ok(cmd)

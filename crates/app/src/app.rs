@@ -6786,7 +6786,25 @@ impl App {
             if let Some(from) = cmd.video_part_from {
                 tracing::info!("browser integration: Download video, a part from {from} s");
             }
-            let page = page.to_owned();
+            let mut page = page.to_owned();
+            if let Some(playlist) = cmd.playlist_text.take()
+                && let Some(dir) = mdm_tools::tools_dir()
+            {
+                let pl_dir = dir.join("playlists");
+                if std::fs::create_dir_all(&pl_dir).is_ok() {
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    let path = pl_dir.join(format!("captured-{ts:x}.m3u8"));
+                    if std::fs::write(&path, playlist.as_bytes()).is_ok()
+                        && let Ok(u) = url::Url::from_file_path(&path)
+                    {
+                        tracing::info!("browser integration: using captured HLS playlist at {}", path.display());
+                        page = u.into();
+                    }
+                }
+            }
             self.open_video_dialog(page, cmd);
             return;
         }

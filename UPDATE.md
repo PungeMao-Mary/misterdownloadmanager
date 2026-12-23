@@ -13,7 +13,8 @@
 | Safari / 嗅探请求头修复 | `extension/background.js` | 1. `sentWith`/`sentTo` 的 `extraHeaders` 改为 `FIREFOX || SAFARI ? ["requestHeaders"] : ["requestHeaders", "extraHeaders"]`，修复 Safari 抛错导致静默丢失请求头；<br>2. `downloadMedia()`（普通嗅探文件分支）补上 `referrer: sent.referer \|\| page` 与 `sentCookie: sent.cookie`；<br>3. `handOff()` 新增 `withSentCookie()`，把 `media`/`xmlhttprequest` 抓到的 Cookie 并入 `cookies` / `cookieJar`。 |
 | IDM 风格悬浮按钮 + 嗅探兜底 | `extension/background.js`, `extension/video.js` | 1. `videoPlayed()` 接收页面 `performance.getEntriesByType("resource")` 及 `<video>/<audio>/<source>` 发现的 `.m3u8`/`.mpd`/音视频直链，统一入库并保留 `referer`/`origin`；<br>2. 当 `yt-dlp` 查询失败、无格式、`use-window`、`late` 或发现多个候选流时，直接返回 `candidates` 在悬浮按钮菜单里显示「已嗅探媒体」列表（**HLS/DASH 按时长降序排，避免 19 秒片头广告排在正片前面**）；<br>3. 新增 `sniff-url` / `sniff-download` 消息通道，点击菜单项直接走带请求头的引擎下载（支持 `ranged` 分片媒体）；<br>4. 放宽 `soundBox()` 对无 `controls` 属性但已有时长 >= 15s 的 `http(s)` `currentSrc` 的自定义音频播放器（如歌曲宝）的判定。 |
 | 403 跨站 `Referer` 自动重试 | `crates/engine/src/download.rs` | 在 `FirstAsk::at()` 与 `probe_kept()` 中新增 `without_cross_site_referer()`：当服务器返回 HTTP `403` 且请求带有跨站 `Referer`（如歌曲宝请求酷我 CDN `kw-er.kuwo.cn` 被防盗链拒绝）时，自动去掉跨站 `Referer`/`Origin` 重试一次，且后续分段继续沿用去 `Referer` 的请求头。 |
-| 本地一键重打包脚本 | `tools/safari/rebuild-local.sh` | 一键校验（UTF-8 + GB18030 双重 `node --check`）、打包 `target/extension/safari`、编译 `.appex`、替换到 `/Applications/Mister Download Manager.app`、重签外层 `.app` 并执行 `pluginkit -a`。 |
+| 真实 `m3u8` 清单被动捕获（绕过反爬蜜罐） | `extension/capture-m3u8.js`, `extension/video.js`, `extension/background.js`, `crates/ipc/src/lib.rs`, `crates/nmhost/src/main.rs`, `crates/tools/src/proc.rs`, `crates/app/src/app.rs`, `crates/app/src/videodlg.rs` | 1. 通过 `ext.scripting.registerContentScripts` 在 `world: "MAIN"` 动态注册只读脚本 `capture-m3u8.js`（不改 `manifest.json`，保持 Chrome 109 / Firefox 115 兼容），被动克隆 `fetch`/`XHR` 返回的真实 `#EXTM3U` 清单，将所有相对路径和 `URI="..."` 解析为绝对 `http(s)` 地址，并计算真实时长与分片数；<br>2. `background.js` 优先保留时长最长的捕获清单，跳过 `probe()` 二次请求（避免触发返回 200 假短广告的反爬蜜罐）；<br>3. 下载时经 `nmhost` 严格校验（必须 `#EXTM3U`、`<= 2 MiB`、仅允许 `http(s)` URI）后传给 `mdm-app`，落盘到 `tools_dir()/playlists/captured-*.m3u8`；<br>4. `proc::ytdlp()` 仅对 MDM 自身 `playlists/*.m3u8` 加上 `--enable-file-urls`，原生走 MDM 视频弹窗、`yt-dlp` 分片下载、进度条与 `ffmpeg` 封装，同时保留原站的 `Referer`/`Origin`/`Cookie`/`User-Agent`。 |
+| 本地一键重打包脚本 | `tools/safari/rebuild-local.sh` | 一键校验（UTF-8 + GB18030 双重 `node --check`）、打包 `target/extension/safari`（含 `capture-m3u8.js`）、编译 `.appex`、替换到 `/Applications/Mister Download Manager.app`、重签外层 `.app` 并执行 `pluginkit -a`。 |
 
 ---
 
@@ -128,7 +129,8 @@ EOF
   codesign --force --sign - "$APP"
   pluginkit -a "$APP/Contents/PlugIns/Mister Download Manager.appex"
   ```
-- **遇到新版本需要改 Rust 核心（`crates/`）**：用 `cargo build --release -p mdm-app -p mdm-nmhost` 编译后替换二进制再重签即可。
+- **遇到新版本需要改 Rust 核心（`crates/`）**：用 `cargo build --release -p mdm-app -p mdm-nmhost` 编译后替换二进制（`Contents/MacOS/misterdownloadmanager`、`Contents/MacOS/misterdownloadmanager-nmhost` 和 `.appex` 里的 `nmhost`）再跑 `bash tools/safari/rebuild-local.sh` 重签即可。
+- **反爬 `m3u8` 临时清单清理**：捕获到的本地清单保存在 `~/Library/Application Support/misterdownloadmanager/tools/playlists/captured-*.m3u8`（纯文本，几 KB 到几百 KB），可随时手动清空。
 - **可选：合并后跑扩展自测**：
   ```bash
   node tools/extension/test.mjs
