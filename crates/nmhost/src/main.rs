@@ -195,6 +195,40 @@ struct Message {
     recent: Option<mdm_ipc::RecentAsk>,
     /// That list's buttons: one download acted on.
     download_act: Option<mdm_ipc::RecentAct>,
+    /// Passively captured #EXTM3U playlist body (absolute http(s) URIs only).
+    playlist_text: Option<String>,
+}
+
+fn clean_playlist_text(raw: Option<&str>) -> Option<String> {
+    let text = raw?.trim_start_matches('\u{feff}').trim_start();
+    if !text.starts_with("#EXTM3U") || text.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let mut has_uri = false;
+    for line in text.lines() {
+        let s = line.trim();
+        if s.is_empty() {
+            continue;
+        }
+        if s.starts_with('#') {
+            let mut rest = s;
+            while let Some(idx) = rest.find("URI=\"") {
+                let after = &rest[idx + 5..];
+                let end = after.find('"')?;
+                let uri = &after[..end];
+                if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+                    return None;
+                }
+                rest = &after[end + 1..];
+            }
+        } else {
+            if !(s.starts_with("http://") || s.starts_with("https://")) {
+                return None;
+            }
+            has_uri = true;
+        }
+    }
+    has_uri.then(|| format!("{text}\n"))
 }
 
 /// The headers the browser sent with a stream (`Message::fetched_with`): its Referer and Origin.
@@ -763,6 +797,7 @@ fn video_command(
         user_agent: m.user_agent.clone(),
         private: m.private,
         external_subs: clean_subs(&m.subs, &m.url),
+        playlist_text: clean_playlist_text(m.playlist_text.as_deref()),
         ..Default::default()
     })
 }

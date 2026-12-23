@@ -13,6 +13,28 @@
 // on that site. The app decides where it may show at all (the native host: integration on, this
 // browser captured, the button on, the site not excluded).
 (() => {
+  // Relay passively captured real #EXTM3U playlists from capture-m3u8.js (MAIN world).
+  if (typeof addEventListener === "function") {
+    addEventListener("message", (e) => {
+      if (e.source !== window) return;
+      const d = e.data;
+      if (!d || d.__mdmM3u8 !== true || typeof d.url !== "string" || typeof d.text !== "string") return;
+      if (!/^https?:/i.test(d.url) || !d.text.startsWith("#EXTM3U") || d.text.length > 2 * 1024 * 1024) return;
+      try {
+        (globalThis.browser ?? globalThis.chrome)?.runtime?.sendMessage?.({
+          type: "m3u8-body",
+          url: d.url,
+          text: d.text,
+          duration: Number(d.duration) || 0,
+          segments: Number(d.segments) || 0,
+          master: Boolean(d.master),
+        })?.catch?.(() => {});
+      } catch {
+        // Extension context gone.
+      }
+    });
+  }
+
   // One button per page: a copy cut off from the extension (after an update) gives way to the
   // new one. Chromium runs the new copy where the old one ran, so it stops the old one here
   // (`teardown`). Firefox gives the new copy a world of its own: it can't reach the old copy,

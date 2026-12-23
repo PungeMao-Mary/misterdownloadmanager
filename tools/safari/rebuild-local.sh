@@ -26,7 +26,7 @@ fi
 echo "==> Staging Safari extension (version $VERSION)"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-for f in background.js video.js page.js popup.html popup.css popup.js popup-ui.js popup-downloads.js; do
+for f in background.js capture-m3u8.js video.js page.js popup.html popup.css popup.js popup-ui.js popup-downloads.js; do
   cp "$ROOT/extension/$f" "$STAGE/$f"
 done
 cp -R "$ROOT/extension/icons" "$STAGE/icons"

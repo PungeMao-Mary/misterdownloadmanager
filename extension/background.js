@@ -2201,7 +2201,7 @@ async function mediaList(tabId) {
   if (fed.length) await sniffTab(tabId, new Set(fed));
   const tab = media.get(tabId);
   if (!tab) return [];
-  await Promise.all(tab.items.filter((it) => isStream(it) && !it.info).map(async (it) => (it.info = await probe(it))));
+  await Promise.all(tab.items.filter((it) => isStream(it) && !it.info && !it.captured).map(async (it) => (it.info = await probe(it))));
   tab.frames = Object.fromEntries(Object.entries(frames).map(([id, f]) => [id, f.href]));
   keepMedia();
   // A file's name as it will be saved (#800): the tab's title and the popup's switch name it too.
@@ -2696,7 +2696,7 @@ async function videoPlayed(m, sender) {
   const mine = (it) => it.frameId === frameId;
   const files = [...tab.items.filter((x) => mine(x) && !isStream(x) && !pageSound(x)), ...(tab.ranged || []).filter(mine)].slice(-PLAYED_FILES);
   await Promise.all([
-    ...tab.items.filter((it) => mine(it) && isStream(it) && !it.info).map(async (it) => (it.info = await probe(it))),
+    ...tab.items.filter((it) => mine(it) && isStream(it) && !it.info && !it.captured).map(async (it) => (it.info = await probe(it))),
     ...files
       .filter((it) => !it.head)
       .map(async (it) => (it.head = (mp4Like(it) && (await mp4Head((start, len) => bytesAt(it.url, start, len)))) || { failed: true })),
@@ -2949,6 +2949,7 @@ async function mediaDownload(tabId, url) {
       title: tabTitle(tab),
       referrer: tab.url && tab.url !== page ? tab.url : "",
       ...(await streamContext(tabId, it.url, ctx)),
+      ...(it.captured && !it.captured.master && it.captured.text ? { playlistText: it.captured.text } : {}),
       ...(subs.length ? { subs } : {}),
       ...(ctx.incognito ? { private: true } : {}),
     });
@@ -5321,6 +5322,50 @@ async function pageMessage(m, sender) {
   }
   if (m.type === "video-lookup" && page) return videoLookup(m, page, sender);
   // #1092: what the tab played for the video under the button, its page found nothing.
+  if (m.type === "m3u8-body" && page && isWeb(m.url) && typeof m.text === "string" && Number.isInteger(tab.id)) {
+    const cleanText = m.text.replace(/^\ufeff/, "").trimStart();
+    if (!cleanText.startsWith("#EXTM3U") || cleanText.length > 2 * 1024 * 1024) return { ok: false };
+    await mediaBack;
+    const frameId = sender.frameId || 0;
+    let origin = "";
+    try {
+      origin = new URL(page).origin;
+    } catch {
+      // No origin.
+    }
+    let kept = media.get(tab.id);
+    let it = kept && (kept.items || []).find((x) => x.url === m.url);
+    if (!it) {
+      noteMedia(
+        { tabId: tab.id, frameId, url: m.url, timeStamp: Date.now() },
+        { kind: "hls", mime: "application/vnd.apple.mpegurl", size: 0 },
+        { referer: page, ...(origin ? { origin } : {}) },
+      );
+      kept = media.get(tab.id);
+      it = kept && (kept.items || []).find((x) => x.url === m.url);
+    }
+    if (it) {
+      const dur = Number(m.duration) || 0;
+      const segs = Number(m.segments) || 0;
+      const master = Boolean(m.master);
+      const prevDur = (it.captured && Number(it.captured.duration)) || 0;
+      // Prefer the longest captured playlist so a real 33m video always beats a 19s ad/honeypot
+      if (!it.captured || (!master && it.captured.master) || (master === it.captured.master && dur >= prevDur)) {
+        it.captured = { text: cleanText, duration: dur, segments: segs, master, at: Date.now() };
+        it.info = {
+          failed: false,
+          duration: dur,
+          live: false,
+          frames: false,
+          drm: /#EXT-X-KEY:.*METHOD=(?!NONE|AES-128)/i.test(cleanText),
+          heights: [],
+          children: [],
+        };
+        keepMedia();
+      }
+    }
+    return { ok: true };
+  }
   if (m.type === "video-played" && page) return videoPlayed(m, sender);
   if (m.type === "sniff-url" && page && Array.isArray(m.resources) && Number.isInteger(tab.id)) {
     await mediaBack;
@@ -5349,6 +5394,7 @@ async function pageMessage(m, sender) {
             title: tabTitle(tab),
             referrer: tab.url && tab.url !== page ? tab.url : "",
             ...(await streamContext(tab.id, it.url, ctx)),
+            ...(it.captured && !it.captured.master && it.captured.text ? { playlistText: it.captured.text } : {}),
             ...(ctx.incognito ? { private: true } : {}),
           });
         } else {
@@ -5492,6 +5538,24 @@ ext.runtime.onMessage.addListener((m, sender, sendResponse) => {
   return true; // answered later
 });
 
+if (ext.scripting && ext.scripting.registerContentScripts) {
+  try {
+    ext.scripting
+      .registerContentScripts([
+        {
+          id: "mdm-m3u8-capture",
+          js: ["capture-m3u8.js"],
+          matches: ["<all_urls>"],
+          allFrames: true,
+          runAt: "document_start",
+          world: "MAIN",
+        },
+      ])
+      .catch(() => {});
+  } catch {
+    // Older browsers without MAIN-world registered content scripts ignore this.
+  }
+}
 showStatus();
 // This script started again while MDM ran downloads (the browser stops it when idle): counted on.
 if (ext.storage.session) {
