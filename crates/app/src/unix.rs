@@ -10942,3 +10942,323 @@ mod mac_drag {
         }
     }
 }
+
+/// macOS: the system's Quick Look panel, for the file selected in the list (quicklook.rs says
+/// when; discussion #3563).
+///
+/// AppKit has one such panel per app. It takes its file from the first object along the main
+/// window's chain of responders that offers to control it: [`Controller`], put behind MDM's main
+/// window. It is the key window while it is open, so it answers its own keys; those it has no
+/// use for come back to the controller, which sends the arrows on to the list.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub mod quick_look {
+    use std::cell::{Cell, OnceCell, RefCell};
+    use std::path::Path;
+    use std::ptr::NonNull;
+
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+    use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+    use objc2_app_kit::{
+        NSApplication, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder,
+        NSWindow, NSWindowDelegate,
+    };
+    use objc2_foundation::{NSInteger, NSString, NSURL};
+    use objc2_quick_look_ui::{
+        QLPreviewItem, QLPreviewPanel, QLPreviewPanelDataSource, QLPreviewPanelDelegate,
+    };
+
+    /// Virtual key codes (HIToolbox's Events.h): places on the keyboard, the same in every layout.
+    const SPACE: u16 = 49;
+    const ESCAPE: u16 = 53;
+    /// Home, Page Up, End, Page Down, Down, Up: what moves the list's selection.
+    const MOVES: [u16; 6] = [115, 116, 119, 121, 125, 126];
+
+    /// What the controller holds.
+    #[derive(Default)]
+    pub struct Ivars {
+        /// The file on show; none: MDM offers nothing to the panel.
+        file: RefCell<Option<Retained<NSURL>>>,
+        /// The panel is MDM's to fill.
+        controls: Cell<bool>,
+        /// Space was down as the panel opened or closed: its repeats belong to no window until
+        /// it is let go (a held Space would close the panel it opened, and open it again).
+        held: Cell<bool>,
+        ctx: RefCell<Option<egui::Context>>,
+    }
+
+    define_class!(
+        // SAFETY: NSResponder may be subclassed, and Controller doesn't implement Drop.
+        #[unsafe(super(NSResponder))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MDMQuickLook"]
+        #[ivars = Ivars]
+        pub struct Controller;
+
+        unsafe impl NSObjectProtocol for Controller {}
+
+        /// The panel's search for a controller (QLPreviewPanelController, an informal protocol).
+        impl Controller {
+            #[unsafe(method(acceptsPreviewPanelControl:))]
+            fn accepts(&self, _panel: Option<&QLPreviewPanel>) -> bool {
+                self.ivars().file.borrow().is_some()
+            }
+
+            #[unsafe(method(beginPreviewPanelControl:))]
+            fn begins(&self, panel: Option<&QLPreviewPanel>) {
+                self.ivars().controls.set(true);
+                if let Some(panel) = panel {
+                    // SAFETY: the panel is this controller's from here to `ends`, and the
+                    // controller lives as long as MDM (`CONTROLLER`), so neither outlives it.
+                    unsafe {
+                        panel.setDataSource(Some(ProtocolObject::from_ref(self)));
+                        panel.setDelegate(Some(self));
+                    }
+                }
+            }
+
+            /// Closed, or another window of MDM's is the main one now.
+            #[unsafe(method(endPreviewPanelControl:))]
+            fn ends(&self, panel: Option<&QLPreviewPanel>) {
+                let mine = self.ivars();
+                mine.controls.set(false);
+                mine.held.set(true);
+                if let Some(panel) = panel {
+                    // SAFETY: as in `begins`; the panel is still this controller's in here.
+                    unsafe {
+                        panel.setDataSource(None);
+                        panel.setDelegate(None);
+                    }
+                }
+                tracing::info!("Quick Look: closed");
+                // The window learns of it (quicklook.rs `tend`), whoever closed it.
+                let ctx = mine.ctx.borrow().clone();
+                if let Some(ctx) = ctx {
+                    ctx.request_repaint();
+                }
+            }
+        }
+
+        unsafe impl QLPreviewPanelDataSource for Controller {
+            #[unsafe(method(numberOfPreviewItemsInPreviewPanel:))]
+            fn count(&self, _panel: Option<&QLPreviewPanel>) -> NSInteger {
+                self.ivars().file.borrow().is_some().into()
+            }
+
+            #[unsafe(method_id(previewPanel:previewItemAtIndex:))]
+            fn item(
+                &self,
+                _panel: Option<&QLPreviewPanel>,
+                _index: NSInteger,
+            ) -> Option<Retained<ProtocolObject<dyn QLPreviewItem>>> {
+                let file = self.ivars().file.borrow().clone();
+                file.map(ProtocolObject::from_retained)
+            }
+        }
+
+        unsafe impl NSWindowDelegate for Controller {}
+
+        unsafe impl QLPreviewPanelDelegate for Controller {
+            /// A key or click the panel has no use for.
+            #[unsafe(method(previewPanel:handleEvent:))]
+            fn unused(&self, panel: Option<&QLPreviewPanel>, event: Option<&NSEvent>) -> bool {
+                let (Some(panel), Some(event)) = (panel, event) else {
+                    return false;
+                };
+                let down = event.r#type() == NSEventType::KeyDown;
+                if !down && event.r#type() != NSEventType::KeyUp {
+                    return false;
+                }
+                let held = NSEventModifierFlags::Command
+                    | NSEventModifierFlags::Option
+                    | NSEventModifierFlags::Control
+                    | NSEventModifierFlags::Shift;
+                if event.modifierFlags().intersects(held) {
+                    return false;
+                }
+                match event.keyCode() {
+                    // The panel closes on these by itself; should a macOS leave them to its
+                    // delegate, they do the same.
+                    SPACE | ESCAPE if down && !event.isARepeat() => {
+                        panel.orderOut(None);
+                        true
+                    }
+                    key if MOVES.contains(&key) => {
+                        let app = NSApplication::sharedApplication(self.mtm());
+                        let Some(view) = app.mainWindow().and_then(|w| w.contentView()) else {
+                            return false;
+                        };
+                        if down {
+                            view.keyDown(event);
+                        } else {
+                            view.keyUp(event);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            }
+        }
+    );
+
+    thread_local! {
+        /// Made at the first Space and kept: neither the window nor the panel keeps it.
+        static CONTROLLER: OnceCell<Retained<Controller>> = const { OnceCell::new() };
+    }
+
+    fn controller(mtm: MainThreadMarker) -> Retained<Controller> {
+        CONTROLLER.with(|c| {
+            c.get_or_init(|| {
+                let this = Controller::alloc(mtm).set_ivars(Ivars::default());
+                // SAFETY: NSResponder's init, on the object just allocated with its ivars set.
+                let this: Retained<Controller> = unsafe { msg_send![super(this), init] };
+                drop_repeats(&this);
+                this
+            })
+            .clone()
+        })
+    }
+
+    /// From now on a Space held down since the panel opened or closed sends nothing more
+    /// ([`Ivars::held`]).
+    fn drop_repeats(controller: &Retained<Controller>) {
+        let controller = controller.clone();
+        let look = block2::RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit hands the block a live event.
+            let key = unsafe { event.as_ref() };
+            if key.keyCode() == SPACE {
+                let held = &controller.ivars().held;
+                if key.r#type() == NSEventType::KeyDown && key.isARepeat() {
+                    if held.get() {
+                        return std::ptr::null_mut();
+                    }
+                } else {
+                    held.set(false);
+                }
+            }
+            event.as_ptr()
+        });
+        // SAFETY: the block returns the event it was given or null, as AppKit asks.
+        let monitor = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+                NSEventMask::KeyDown | NSEventMask::KeyUp,
+                &look,
+            )
+        };
+        // Watches as long as MDM runs, as the controller does.
+        std::mem::forget(monitor);
+    }
+
+    /// `controller` at the end of `window`'s chain of responders, where the panel finds it.
+    fn stand_behind(window: &NSWindow, controller: &Controller) {
+        // SAFETY: a window's next responder isn't retained: the controller lives as long as MDM,
+        // and what stood there before it is the window's own, as it was.
+        unsafe {
+            let next = window.nextResponder();
+            let me: &NSResponder = controller;
+            if next.as_deref().is_some_and(|n| std::ptr::eq(n, me)) {
+                return;
+            }
+            controller.setNextResponder(next.as_deref());
+            window.setNextResponder(Some(me));
+        }
+    }
+
+    /// The file the panel says it shows.
+    fn current(panel: &QLPreviewPanel) -> Option<String> {
+        // SAFETY: plain getters, on the main thread (the panel can't be had elsewhere).
+        let url = unsafe { panel.currentPreviewItem()?.previewItemURL()? };
+        Some(url.path()?.to_string())
+    }
+
+    /// The shared panel, if this app has made it.
+    fn existing(mtm: MainThreadMarker) -> Option<Retained<QLPreviewPanel>> {
+        // SAFETY: plain class getters, on the main thread.
+        unsafe {
+            QLPreviewPanel::sharedPreviewPanelExists(mtm)
+                .then(|| QLPreviewPanel::sharedPreviewPanel(mtm))
+                .flatten()
+        }
+    }
+
+    pub struct SystemPanel;
+
+    impl crate::quicklook::Panel for SystemPanel {
+        fn show(&mut self, ctx: &egui::Context, file: &Path) -> bool {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return false;
+            };
+            let Some(path) = file.to_str() else {
+                return false;
+            };
+            // SAFETY: the shared panel, on the main thread.
+            let Some(panel) = (unsafe { QLPreviewPanel::sharedPreviewPanel(mtm) }) else {
+                tracing::warn!("Quick Look: the system gives no panel");
+                return false;
+            };
+            let controller = controller(mtm);
+            let mine = controller.ivars();
+            // Known to be a file: asked of the disk, `fileURLWithPath:` would wait for it here.
+            let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(path), false);
+            mine.file.replace(Some(url));
+            mine.ctx.replace(Some(ctx.clone()));
+            if !(mine.controls.get() && panel.isVisible()) {
+                let app = NSApplication::sharedApplication(mtm);
+                let Some(window) = app.mainWindow().or_else(|| app.keyWindow()) else {
+                    tracing::warn!("Quick Look: no window of MDM's is in front");
+                    mine.file.replace(None);
+                    return false;
+                };
+                stand_behind(&window, &controller);
+                mine.held.set(true);
+                // SAFETY: on the main thread, with the controller in place.
+                unsafe { panel.updateController() };
+                panel.makeKeyAndOrderFront(None);
+                if !mine.controls.get() {
+                    tracing::warn!("Quick Look: the panel didn't take MDM's file");
+                    mine.file.replace(None);
+                    panel.orderOut(None);
+                    return false;
+                }
+            }
+            // SAFETY: the panel is the controller's now, which is what a reload asks for.
+            unsafe { panel.reloadData() };
+            // The panel's own word for it, which the macOS checks read (tools/lab/macos).
+            tracing::info!("Quick Look: shows {:?}", current(&panel));
+            true
+        }
+
+        fn close(&mut self) {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            if let Some(panel) = existing(mtm)
+                && panel.isVisible()
+            {
+                panel.orderOut(None);
+            }
+            controller(mtm).ivars().file.replace(None);
+            // AppKit gives the keys to the window in front by itself; this is for a panel that
+            // went without them being given on.
+            let app = NSApplication::sharedApplication(mtm);
+            if app.isActive()
+                && app.keyWindow().is_none()
+                && let Some(window) = app.mainWindow()
+            {
+                window.makeKeyWindow();
+            }
+        }
+
+        fn is_open(&self) -> bool {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return false;
+            };
+            // MDM hidden (Cmd+H) hides the panel with it, open as before when MDM is back.
+            existing(mtm).is_some_and(|panel| {
+                controller(mtm).ivars().controls.get()
+                    && (panel.isVisible() || NSApplication::sharedApplication(mtm).isHidden())
+            })
+        }
+    }
+}

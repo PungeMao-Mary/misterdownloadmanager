@@ -1,0 +1,572 @@
+//! macOS: Space on one finished download opens the system's Quick Look panel for its file, as in
+//! Finder; Space or Esc closes it (discussion #3563). While it is open it follows the list's
+//! selection to another finished file, and closes on anything else or when the file goes away.
+//!
+//! What each key does is decided here ([`act`]), the panel itself is AppKit's
+//! (`unix::quick_look`). Windows and Linux have no such panel in the system, so nothing of this
+//! is in their builds; their tests run it with a panel of their own.
+//!
+//! The window never waits for the disk: whether the file is there is asked on a thread of its
+//! own (`preview::look_now`), and the panel opens when the answer comes.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+use crate::model::{Item, Status};
+use crate::preview::Presence;
+
+/// How long Space waits for a slow disk (a sleeping drive spins up in that time). Later than
+/// this a panel would open out of nowhere.
+const OPEN_WITHIN: Duration = Duration::from_secs(15);
+/// How long an open panel may go on showing the last row's file while the disk is asked about
+/// the new row's; then it closes.
+const FOLLOW_WITHIN: Duration = Duration::from_secs(1);
+/// How often the file shown is looked at again.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+
+/// The system's panel.
+pub trait Panel {
+    /// Show this file, in a panel opened for it or in the one that is open. False: it can't.
+    fn show(&mut self, ctx: &egui::Context, file: &Path) -> bool;
+    /// Close it and give the keys back to the window. Nothing when it is closed.
+    fn close(&mut self);
+    /// Open, and still MDM's (the user may have closed it with its own keys or button).
+    fn is_open(&self) -> bool;
+}
+
+/// What the list's selection is to Quick Look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Picked {
+    Nothing,
+    Several,
+    /// One download with no finished file of its own: still to come, failed, or moved away.
+    Unfinished,
+    /// One finished download, saved here. Whether that is a file, a folder or gone, only the
+    /// disk knows.
+    Finished(PathBuf),
+}
+
+impl Picked {
+    /// `selected`: the selected downloads.
+    pub fn of(selected: &[&Item]) -> Picked {
+        match selected {
+            [] => Picked::Nothing,
+            [one] if one.status == Status::Complete && !one.moved_away => {
+                Picked::Finished(one.dest.clone())
+            }
+            [_] => Picked::Unfinished,
+            _ => Picked::Several,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Space,
+    Esc,
+}
+
+/// A press of Space or Esc in the main window, and who has its keys.
+#[derive(Clone, Copy, Debug)]
+pub struct Press {
+    pub key: Key,
+    /// No modifier is held.
+    pub plain: bool,
+    /// The key is held down: the system sends it again and again.
+    pub repeat: bool,
+    /// The download list has the keys (not the toolbar, the Categories tree or the preview pane).
+    pub list: bool,
+    /// A text box or a menu has them.
+    pub taken: bool,
+    /// A name is being typed to jump to its row: a Space is a letter of it.
+    pub typing: bool,
+}
+
+impl Press {
+    /// The press in this frame, if there is one.
+    pub fn read(ctx: &egui::Context, list: bool, taken: bool, typing: bool) -> Option<Press> {
+        ctx.input(|i| {
+            i.events.iter().find_map(|e| {
+                let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } = e
+                else {
+                    return None;
+                };
+                let key = match key {
+                    egui::Key::Space => Key::Space,
+                    egui::Key::Escape => Key::Esc,
+                    _ => return None,
+                };
+                Some(Press {
+                    key,
+                    plain: modifiers.is_none(),
+                    repeat: *repeat,
+                    list,
+                    taken,
+                    typing,
+                })
+            })
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    Nothing,
+    /// Open the panel for this file, if it is there.
+    Open(PathBuf),
+    Close,
+}
+
+/// What a press does. `open`: the panel is open, or about to be.
+pub fn act(press: Press, picked: &Picked, open: bool) -> Act {
+    let _ = (press, picked, open);
+    Act::Nothing
+}
+
+/// Why the disk was asked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    Open,
+    /// The selection moved while the panel is open.
+    Follow,
+    /// Whether the file shown is still there.
+    Watch,
+}
+
+struct Ask {
+    file: PathBuf,
+    why: Why,
+    since: Instant,
+    answer: Receiver<Presence>,
+}
+
+/// The disk asked about a file, beside the window.
+type Look = fn(&egui::Context, &Path) -> Receiver<Presence>;
+
+pub struct QuickLook {
+    panel: Box<dyn Panel>,
+    look: Look,
+    /// The file the panel shows.
+    shown: Option<PathBuf>,
+    ask: Option<Ask>,
+    /// When the file shown was last seen there.
+    seen: Instant,
+}
+
+impl QuickLook {
+    pub fn new(panel: Box<dyn Panel>) -> Self {
+        QuickLook {
+            panel,
+            look: crate::preview::look_now,
+            shown: None,
+            ask: None,
+            seen: Instant::now(),
+        }
+    }
+
+    /// The panel is open, or opens once the disk has answered.
+    pub fn is_open(&self) -> bool {
+        self.shown.is_some() && self.panel.is_open()
+            || self.ask.as_ref().is_some_and(|a| a.why == Why::Open)
+    }
+
+    /// The disk is being asked.
+    #[cfg(test)]
+    pub fn waits(&self) -> bool {
+        self.ask.is_some()
+    }
+
+    pub fn close(&mut self) {
+        self.ask = None;
+        if self.shown.take().is_some() {
+            self.panel.close();
+        }
+    }
+
+    /// The panel closed by its own keys or button, or taken from MDM's main window (another
+    /// window of MDM's came in front, this one was minimized), is over. Asked at every tick,
+    /// also while the main window draws nothing.
+    pub fn tend(&mut self) {
+        if self.shown.is_some() && !self.panel.is_open() {
+            self.close();
+        }
+    }
+
+    /// One frame of the list: what its keys asked for, and what is selected now.
+    pub fn step(&mut self, ctx: &egui::Context, act: Act, picked: &Picked) {
+        let _ = (ctx, act, picked);
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Mutex;
+    use std::sync::mpsc::{Sender, channel};
+
+    const SPACE: Press = Press {
+        key: Key::Space,
+        plain: true,
+        repeat: false,
+        list: true,
+        taken: false,
+        typing: false,
+    };
+    const ESC: Press = Press {
+        key: Key::Esc,
+        ..SPACE
+    };
+
+    fn file(name: &str) -> PathBuf {
+        Path::new("Downloads").join(name)
+    }
+
+    fn finished(name: &str) -> Picked {
+        Picked::Finished(file(name))
+    }
+
+    // ---- which key does what ------------------------------------------------------------------
+
+    #[test]
+    fn space_opens_one_finished_download_only() {
+        let photo = finished("photo 1.jpg");
+        assert_eq!(act(SPACE, &photo, false), Act::Open(file("photo 1.jpg")));
+        for other in [Picked::Nothing, Picked::Several, Picked::Unfinished] {
+            assert_eq!(act(SPACE, &other, false), Act::Nothing, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn space_and_esc_close_an_open_panel_whatever_is_selected() {
+        for picked in [
+            finished("a.pdf"),
+            Picked::Nothing,
+            Picked::Several,
+            Picked::Unfinished,
+        ] {
+            assert_eq!(act(SPACE, &picked, true), Act::Close, "{picked:?}");
+            assert_eq!(act(ESC, &picked, true), Act::Close, "{picked:?}");
+            assert_eq!(act(ESC, &picked, false), Act::Nothing, "{picked:?}");
+        }
+        // Esc closes it from the toolbar too, where Space presses a button.
+        let toolbar = |p| Press { list: false, ..p };
+        assert_eq!(act(toolbar(ESC), &finished("a.pdf"), true), Act::Close);
+        assert_eq!(act(toolbar(SPACE), &finished("a.pdf"), true), Act::Nothing);
+    }
+
+    /// Every way a press isn't Quick Look's, for each selection, the panel open or closed.
+    #[test]
+    fn a_press_that_is_not_quick_looks_does_nothing() {
+        for picked in [finished("a.pdf"), Picked::Nothing, Picked::Several] {
+            for open in [false, true] {
+                for (why, press) in [
+                    (
+                        "a modifier",
+                        Press {
+                            plain: false,
+                            ..SPACE
+                        },
+                    ),
+                    (
+                        "held down",
+                        Press {
+                            repeat: true,
+                            ..SPACE
+                        },
+                    ),
+                    (
+                        "not the list's",
+                        Press {
+                            list: false,
+                            ..SPACE
+                        },
+                    ),
+                    (
+                        "a text box or a menu",
+                        Press {
+                            taken: true,
+                            ..SPACE
+                        },
+                    ),
+                    (
+                        "a name typed",
+                        Press {
+                            typing: true,
+                            ..SPACE
+                        },
+                    ),
+                    (
+                        "Esc, a modifier",
+                        Press {
+                            plain: false,
+                            ..ESC
+                        },
+                    ),
+                    (
+                        "Esc, held down",
+                        Press {
+                            repeat: true,
+                            ..ESC
+                        },
+                    ),
+                    ("Esc, a menu's", Press { taken: true, ..ESC }),
+                ] {
+                    assert_eq!(act(press, &picked, open), Act::Nothing, "{why}, {open}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_selected() {
+        let item = |status| {
+            let url = url::Url::parse("http://127.0.0.1:9/a.pdf").unwrap();
+            let mut i = Item::new(1, url, file("a.pdf"), crate::model::Category::General);
+            i.status = status;
+            i
+        };
+        let done = item(Status::Complete);
+        assert_eq!(Picked::of(&[]), Picked::Nothing);
+        assert_eq!(Picked::of(&[&done]), finished("a.pdf"));
+        assert_eq!(Picked::of(&[&done, &done]), Picked::Several);
+        for status in [Status::Downloading, Status::Paused, Status::Error] {
+            assert_eq!(Picked::of(&[&item(status)]), Picked::Unfinished);
+        }
+        let mut moved = item(Status::Complete);
+        moved.moved_away = true;
+        assert_eq!(Picked::of(&[&moved]), Picked::Unfinished);
+    }
+
+    // ---- the panel ----------------------------------------------------------------------------
+
+    /// What became of a panel: every file it was given, and the one it shows.
+    #[derive(Default)]
+    pub struct Seen {
+        pub given: Vec<PathBuf>,
+        pub now: Option<PathBuf>,
+    }
+
+    pub struct Fake(pub Rc<RefCell<Seen>>);
+
+    impl Panel for Fake {
+        fn show(&mut self, _: &egui::Context, file: &Path) -> bool {
+            let mut seen = self.0.borrow_mut();
+            seen.given.push(file.to_owned());
+            seen.now = Some(file.to_owned());
+            true
+        }
+        fn close(&mut self) {
+            self.0.borrow_mut().now = None;
+        }
+        fn is_open(&self) -> bool {
+            self.0.borrow().now.is_some()
+        }
+    }
+
+    pub fn fake() -> (QuickLook, Rc<RefCell<Seen>>) {
+        let seen = Rc::new(RefCell::new(Seen::default()));
+        (QuickLook::new(Box::new(Fake(seen.clone()))), seen)
+    }
+
+    /// Files of a folder of the test's own.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("mdm-ql-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Dir(dir)
+        }
+        fn file(&self, name: &str) -> PathBuf {
+            let f = self.0.join(name);
+            std::fs::write(&f, b"text").unwrap();
+            f
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Frames with nothing pressed, until the disk has answered.
+    fn settle(q: &mut QuickLook, picked: &Picked) {
+        let ctx = egui::Context::default();
+        let start = Instant::now();
+        q.step(&ctx, Act::Nothing, picked);
+        while q.ask.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(10), "no answer");
+            std::thread::sleep(Duration::from_millis(2)); // sleep-ok: between two looks at the answer
+            q.step(&ctx, Act::Nothing, picked);
+        }
+    }
+
+    fn open(q: &mut QuickLook, file: &Path) -> Picked {
+        let picked = Picked::Finished(file.to_owned());
+        q.step(
+            &egui::Context::default(),
+            Act::Open(file.to_owned()),
+            &picked,
+        );
+        settle(q, &picked);
+        picked
+    }
+
+    #[test]
+    fn it_opens_for_a_file_and_closes_again() {
+        let dir = Dir::new("open");
+        let (mut q, seen) = fake();
+        let f = dir.file("Übersicht 日本 1.txt");
+        let picked = open(&mut q, &f);
+        assert!(q.is_open());
+        assert_eq!(seen.borrow().given, [f]);
+        q.step(&egui::Context::default(), Act::Close, &picked);
+        assert!(!q.is_open());
+        assert_eq!(seen.borrow().now, None);
+    }
+
+    #[test]
+    fn a_folder_or_a_missing_file_opens_nothing() {
+        let dir = Dir::new("none");
+        let (mut q, seen) = fake();
+        for path in [
+            dir.0.clone(),
+            dir.0.join("gone.pdf"),
+            dir.0.join("no/x.pdf"),
+        ] {
+            open(&mut q, &path);
+            assert!(!q.is_open(), "{path:?}");
+        }
+        assert!(seen.borrow().given.is_empty());
+    }
+
+    #[test]
+    fn an_open_panel_follows_the_selection() {
+        let dir = Dir::new("follow");
+        let (mut q, seen) = fake();
+        let (a, b) = (dir.file("a.txt"), dir.file("b.txt"));
+        open(&mut q, &a);
+        settle(&mut q, &Picked::Finished(b.clone()));
+        assert_eq!(seen.borrow().given, [a.clone(), b]);
+        assert!(q.is_open());
+        // Anything but one finished file closes it, and it stays closed.
+        for other in [
+            Picked::Nothing,
+            Picked::Several,
+            Picked::Unfinished,
+            Picked::Finished(dir.0.clone()),
+            Picked::Finished(dir.0.join("gone.txt")),
+        ] {
+            open(&mut q, &a);
+            assert!(q.is_open());
+            settle(&mut q, &other);
+            assert!(!q.is_open(), "{other:?}");
+            settle(&mut q, &Picked::Finished(a.clone()));
+            assert!(!q.is_open(), "{other:?}, then the file again");
+        }
+    }
+
+    #[test]
+    fn it_closes_when_its_file_goes_away() {
+        let dir = Dir::new("away");
+        let (mut q, seen) = fake();
+        let f = dir.file("a.txt");
+        let picked = open(&mut q, &f);
+        // Still there: it stays, and isn't opened again.
+        q.seen -= LOOK_AGAIN;
+        settle(&mut q, &picked);
+        assert!(q.is_open());
+        assert_eq!(seen.borrow().given.len(), 1);
+        std::fs::remove_file(&f).unwrap();
+        q.seen -= LOOK_AGAIN;
+        settle(&mut q, &picked);
+        assert!(!q.is_open());
+        assert_eq!(seen.borrow().now, None);
+    }
+
+    #[test]
+    fn one_closed_by_the_user_is_over() {
+        let dir = Dir::new("user");
+        let (mut q, seen) = fake();
+        let (a, b) = (dir.file("a.txt"), dir.file("b.txt"));
+        open(&mut q, &a);
+        seen.borrow_mut().now = None;
+        assert!(!q.is_open());
+        settle(&mut q, &Picked::Finished(b));
+        assert_eq!(
+            seen.borrow().given,
+            [a.clone()],
+            "the next row opens nothing"
+        );
+        open(&mut q, &a);
+        assert!(q.is_open(), "Space opens it again");
+    }
+
+    // ---- a disk that doesn't answer -----------------------------------------------------------
+
+    /// The answers of a disk held by the test: kept unanswered.
+    static HELD: Mutex<Vec<(PathBuf, Sender<Presence>)>> = Mutex::new(Vec::new());
+
+    fn held(_: &egui::Context, file: &Path) -> Receiver<Presence> {
+        let (tx, rx) = channel();
+        HELD.lock().unwrap().push((file.to_owned(), tx));
+        rx
+    }
+
+    fn answer(file: &Path) {
+        let mut held = HELD.lock().unwrap();
+        let at = held.iter().position(|(f, _)| f == file).unwrap();
+        let found = Presence::Found { len: 4, dir: false };
+        let _ = held.remove(at).1.send(found);
+    }
+
+    #[test]
+    fn a_slow_disk_never_opens_it_late_or_for_another_row() {
+        let ctx = egui::Context::default();
+        let (mut q, seen) = fake();
+        q.look = held;
+        let [a, b, c, d] = ["slow-a", "slow-b", "slow-c", "slow-d"].map(file);
+        let pick = |f: &PathBuf| Picked::Finished(f.clone());
+
+        // The selection moves on before the answer: nothing opens.
+        q.step(&ctx, Act::Open(a.clone()), &pick(&a));
+        assert!(q.is_open(), "about to: the next Space takes it back");
+        q.step(&ctx, Act::Nothing, &pick(&b));
+        assert!(!q.is_open());
+        answer(&a);
+        q.step(&ctx, Act::Nothing, &pick(&a));
+        assert!(seen.borrow().given.is_empty());
+
+        // Too late an answer opens nothing.
+        q.step(&ctx, Act::Open(b.clone()), &pick(&b));
+        q.ask.as_mut().unwrap().since -= OPEN_WITHIN;
+        q.step(&ctx, Act::Nothing, &pick(&b));
+        assert!(!q.is_open());
+
+        // Open, then a row whose disk doesn't answer: the last file isn't left on show.
+        q.step(&ctx, Act::Open(c.clone()), &pick(&c));
+        answer(&c);
+        q.step(&ctx, Act::Nothing, &pick(&c));
+        assert_eq!(seen.borrow().now.as_ref(), Some(&c));
+        q.step(&ctx, Act::Nothing, &pick(&d));
+        assert!(q.is_open());
+        // Back on the first row meanwhile: it stays, whatever the other answers.
+        q.step(&ctx, Act::Nothing, &pick(&c));
+        assert!(q.ask.is_none() && q.is_open());
+        q.step(&ctx, Act::Nothing, &pick(&d));
+        q.ask.as_mut().unwrap().since -= FOLLOW_WITHIN;
+        q.step(&ctx, Act::Nothing, &pick(&d));
+        assert!(!q.is_open());
+        assert_eq!(seen.borrow().given, [c]);
+    }
+}
