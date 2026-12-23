@@ -1993,7 +1993,7 @@ button:focus-visible { outline: none; }
   function pageMediaResources() {
     const out = new Set();
     const keep = (u) => {
-      if (typeof u !== "string" || !/^https?:/i.test(u) || out.size >= 40) return;
+      if (typeof u !== "string" || !/^https?:/i.test(u) || out.size >= 60) return;
       try {
         const p = new URL(u).pathname.toLowerCase();
         if (/\.(ts|m4s|m4f|cmfv|cmfa|vtt|srt|ass|png|jpe?g|gif|webp|svg|css|js|woff2?|json)$/i.test(p)) return;
@@ -2055,7 +2055,12 @@ button:focus-visible { outline: none; }
       const fb = sniffState(cands, p.url);
       if (fb) return fb;
     }
-    return { ...s, played: p.url, ...(again && again.show ? { show: String(again.show) } : {}) };
+    return {
+      ...s,
+      played: p.url,
+      ...(cands.length ? { candidates: cands } : {}),
+      ...(again && again.show ? { show: String(again.show) } : {}),
+    };
   }
 
   // The stream its page wrote for a video (`pageStream`), looked up as its `src` until `end`: its
@@ -3350,20 +3355,28 @@ button:focus-visible { outline: none; }
     note.classList.remove("warn");
     note.replaceChildren();
     const best = bestOf(look);
-    if (look && look.sniffed && Array.isArray(look.candidates) && look.candidates.length) {
+    const appendSniffed = (list, markFirstTop) => {
       const cap = document.createElement("div");
       cap.className = "cap";
       cap.dataset.kind = "video";
       cap.textContent = lang.startsWith("zh") ? "\u5df2\u55c5\u63a2\u5a92\u4f53" : "Sniffed media";
       rows.append(cap);
-      look.candidates.forEach((cand, idx) => {
+      list.forEach((cand, idx) => {
         const b = document.createElement("button");
         b.type = "button";
         b.setAttribute("role", "menuitem");
-        b.className = idx === 0 ? "top sel" : "";
+        b.className = markFirstTop && idx === 0 ? "top sel" : "";
         b.dataset.sniff = cand.url;
         b.title = cand.url;
         const meta = [];
+        const fileName = (() => {
+          try {
+            return decodeURIComponent(new URL(cand.url).pathname.split("/").pop() || "").slice(0, 36);
+          } catch {
+            return "";
+          }
+        })();
+        if (!cand.stream && fileName) meta.push(fileName);
         if (cand.height) meta.push(`${cand.height}p`);
         if (cand.duration) meta.push(durationText(cand.duration));
         if (cand.stream) meta.push("STREAM");
@@ -3371,11 +3384,14 @@ button:focus-visible { outline: none; }
         b.append(
           span("n", String(idx + 1)),
           span("q", String(cand.ext || "MEDIA").slice(0, 6)),
-          span("f", meta.join(" \u00b7 ") || cand.url.split("?")[0].split("/").pop().slice(0, 32)),
+          span("f", meta.join(" \u00b7 ") || fileName),
           span("z", sizeStr),
         );
         rows.append(b);
       });
+    };
+    if (look && look.sniffed && Array.isArray(look.candidates) && look.candidates.length) {
+      appendSniffed(look.candidates, true);
     } else if (look && look.file) {
       rows.append(topRow(best, { file: true }));
     } else if (look && look.state === "pending") {
@@ -3408,6 +3424,9 @@ button:focus-visible { outline: none; }
       const a = lookupAction(look, t);
       if (a.act === "say" || a.act === "flash") say(a.text, a.detail);
       tell(noticeOf(look));
+    }
+    if (look && !look.sniffed && Array.isArray(look.candidates) && look.candidates.length > 1) {
+      appendSniffed(look.candidates, false);
     }
     if (menuOpen) position();
   }

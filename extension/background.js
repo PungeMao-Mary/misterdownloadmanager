@@ -2624,7 +2624,7 @@ function recordPageResources(tabId, frameId, pageUrl, list) {
   } catch {
     // No origin available.
   }
-  for (const raw of list.slice(0, 40)) {
+  for (const raw of list.slice(0, 60)) {
     if (typeof raw !== "string") continue;
     const found = resourceMediaKind(raw);
     if (!found) continue;
@@ -2674,9 +2674,10 @@ function sniffCandidatesFor(tab, frameId) {
     (it.frameId === frameId ? mine : other).push(entry);
   }
   const rank = (x) => (x.stream ? 0 : x.kind === "video" ? 1 : 2);
-  mine.sort((a, b) => rank(a) - rank(b) || b.size - a.size);
-  other.sort((a, b) => rank(a) - rank(b) || b.size - a.size);
-  return [...mine, ...other].filter((x) => !x.drm).slice(0, 20);
+  const cmp = (a, b) => rank(a) - rank(b) || (b.duration || 0) - (a.duration || 0) || (b.height || 0) - (a.height || 0) || b.size - a.size;
+  mine.sort(cmp);
+  other.sort(cmp);
+  return [...mine, ...other].filter((x) => !x.drm).slice(0, 60);
 }
 
 async function videoPlayed(m, sender) {
