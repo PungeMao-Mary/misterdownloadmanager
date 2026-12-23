@@ -2598,11 +2598,96 @@ function playedChoice(cands, v) {
 // The button's question when the page's look-up found nothing (video.js playedLook): what the
 // tab played for the video under it, from that video's frame. {played: {url, stream, ext, size,
 // height, duration}}, {several: n}, or {}.
+function resourceMediaKind(rawUrl) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/i.test(u.protocol) || rawUrl.length > URL_MAX) return null;
+  const p = u.pathname.toLowerCase();
+  if (/\.(ts|m4s|m4f|cmfv|cmfa|vtt|srt|ass|png|jpe?g|gif|webp|svg|css|js|woff2?|json)$/i.test(p)) return null;
+  if (/\.m3u8$/.test(p)) return { kind: "hls", mime: "application/vnd.apple.mpegurl", size: 0 };
+  if (/\.mpd$/.test(p)) return { kind: "dash", mime: "application/dash+xml", size: 0 };
+  const ext = (p.match(/\.(mp4|m4v|webm|mkv|mov|flv|mp3|m4a|aac|flac|ogg|oga|ogv|wav|opus)$/) || [])[1];
+  if (!ext) return null;
+  const audio = /^(mp3|m4a|aac|flac|ogg|oga|wav|opus)$/.test(ext);
+  return { kind: audio ? "audio" : "video", mime: audio ? `audio/${ext === "mp3" ? "mpeg" : ext}` : `video/${ext}`, size: 0 };
+}
+
+function recordPageResources(tabId, frameId, pageUrl, list) {
+  if (!Array.isArray(list) || !list.length) return;
+  let origin = "";
+  try {
+    origin = new URL(pageUrl).origin;
+  } catch {
+    // No origin available.
+  }
+  for (const raw of list.slice(0, 40)) {
+    if (typeof raw !== "string") continue;
+    const found = resourceMediaKind(raw);
+    if (!found) continue;
+    const tab = media.get(tabId);
+    if (tab && (tab.items || []).some((x) => x.url === raw)) continue;
+    noteMedia(
+      { tabId, frameId, url: raw, timeStamp: Date.now() },
+      found,
+      { ...(pageUrl ? { referer: pageUrl } : {}), ...(origin ? { origin } : {}) },
+    );
+  }
+}
+
+function sniffCandidatesFor(tab, frameId) {
+  if (!tab) return [];
+  const all = [...(tab.items || []), ...(tab.ranged || [])];
+  const seen = new Set();
+  const mine = [];
+  const other = [];
+  for (const it of all) {
+    if (!it || typeof it.url !== "string" || !/^https?:/i.test(it.url) || seen.has(it.url)) continue;
+    if (it.kind === "sub") continue;
+    const stream = isStream(it);
+    const info = it.info && !it.info.failed ? it.info : null;
+    if (info && info.frames) continue;
+    if (stream && it.kind === "hls") {
+      const p = pathOf(it.url);
+      if (all.some((s) => s !== it && s.kind === "hls" && s.info && !s.info.failed && s.info.children.includes(p))) continue;
+    }
+    if (!stream && it.size > 0 && it.size < 16384 && it.kind !== "audio") continue;
+    seen.add(it.url);
+    const ext = stream
+      ? it.kind.toUpperCase()
+      : splitExtension(mediaName(it.url, it.mime, "", false).name)[1].toUpperCase() || String(it.kind || "MEDIA").toUpperCase();
+    const heights = info && Array.isArray(info.heights) && info.heights.length ? info.heights : [];
+    const entry = {
+      url: it.url,
+      stream,
+      kind: it.kind || (stream ? "hls" : "video"),
+      ext,
+      mime: it.mime || "",
+      size: it.size || 0,
+      height: heights.length ? Math.max(...heights) : (it.head && it.head.height) || 0,
+      duration: (info && info.duration) || (it.head && it.head.duration) || 0,
+      drm: Boolean(info && info.drm),
+    };
+    (it.frameId === frameId ? mine : other).push(entry);
+  }
+  const rank = (x) => (x.stream ? 0 : x.kind === "video" ? 1 : 2);
+  mine.sort((a, b) => rank(a) - rank(b) || b.size - a.size);
+  other.sort((a, b) => rank(a) - rank(b) || b.size - a.size);
+  return [...mine, ...other].filter((x) => !x.drm).slice(0, 20);
+}
+
 async function videoPlayed(m, sender) {
   const tabId = sender.tab && sender.tab.id;
   if (!Number.isInteger(tabId)) return {};
   await mediaBack;
   const frameId = sender.frameId || 0;
+  const pageUrl = senderPage(sender) || (sender.tab && sender.tab.url) || "";
+  if (Array.isArray(m.resources) && m.resources.length) {
+    recordPageResources(tabId, frameId, pageUrl, m.resources);
+  }
   // The frame's possible manifests read first (#171), as for a stream it plays.
   await sniffTab(tabId, new Set([frameId]));
   const tab = media.get(tabId);
@@ -2627,13 +2712,17 @@ async function videoPlayed(m, sender) {
     nextBegan: num(m.nextBegan),
     alone: m.alone === true,
   };
+  const candidates = m.wantCandidates === true ? sniffCandidatesFor(tab, frameId) : [];
   const r = playedChoice(playedCandidates(tab, frameId), v);
-  if (r.several) return { several: r.several };
-  if (!r.pick) return {};
+  if (r.several) return { several: r.several, ...(candidates.length ? { candidates } : {}) };
+  if (!r.pick) return candidates.length ? { candidates } : {};
   const c = r.pick;
   const it = [...tab.items, ...(tab.ranged || [])].find((x) => x.url === c.url) || {};
   const ext = c.stream ? "" : splitExtension(mediaName(c.url, it.mime, "", false).name)[1].toLowerCase();
-  return { played: { url: c.url, stream: c.stream, ext, size: c.size, height: c.height, duration: c.duration } };
+  return {
+    played: { url: c.url, stream: c.stream, ext, size: c.size, height: c.height, duration: c.duration },
+    ...(candidates.length ? { candidates } : {}),
+  };
 }
 
 // One of the tab's media named by the page as what it played (`video-played`'s answer), of
@@ -2835,7 +2924,7 @@ async function mediaDownload(tabId, url) {
   if (!shown) return { ok: false, why: "gone" };
   if (shown.drm) return { ok: false, why: "drm" };
   const kept = media.get(tabId);
-  const it = kept && (kept.items || []).find((x) => x.url === url);
+  const it = kept && [...(kept.items || []), ...(kept.ranged || [])].find((x) => x.url === url);
   // The list was rebuilt while its answer was on its way back: the page changed, or the tab
   // closed. That is "gone", not a failure with no reason.
   if (!it) return { ok: false, why: "gone" };
@@ -5232,6 +5321,53 @@ async function pageMessage(m, sender) {
   if (m.type === "video-lookup" && page) return videoLookup(m, page, sender);
   // #1092: what the tab played for the video under the button, its page found nothing.
   if (m.type === "video-played" && page) return videoPlayed(m, sender);
+  if (m.type === "sniff-url" && page && Array.isArray(m.resources) && Number.isInteger(tab.id)) {
+    await mediaBack;
+    recordPageResources(tab.id, sender.frameId || 0, page, m.resources);
+    return { ok: true };
+  }
+  if (m.type === "sniff-download" && page && isWeb(m.url) && Number.isInteger(tab.id)) {
+    await mediaBack;
+    const kept = media.get(tab.id);
+    if (!kept || ![...(kept.items || []), ...(kept.ranged || [])].some((x) => x.url === m.url)) {
+      recordPageResources(tab.id, sender.frameId || 0, page, [m.url]);
+    }
+    let reply = await mediaDownload(tab.id, m.url);
+    if (!reply.ok && reply.why === "gone") {
+      // Fallback for newly discovered page resources not yet returned by mediaList
+      const tabNow = media.get(tab.id);
+      const it = tabNow && [...(tabNow.items || []), ...(tabNow.ranged || [])].find((x) => x.url === m.url);
+      if (it) {
+        const ctx = { incognito: Boolean(tab.incognito), storeId: tab.cookieStoreId };
+        if (isStream(it)) {
+          reply = await download("video", {
+            video: true,
+            explicit: true,
+            url: page,
+            src: it.url,
+            title: tabTitle(tab),
+            referrer: tab.url && tab.url !== page ? tab.url : "",
+            ...(await streamContext(tab.id, it.url, ctx)),
+            ...(ctx.incognito ? { private: true } : {}),
+          });
+        } else {
+          const sent = it.sent || {};
+          reply = await handOff({
+            url: it.url,
+            referrer: sent.referer || page,
+            page: tab.url || page,
+            size: it.size || 0,
+            mime: it.mime || "",
+            explicit: true,
+            ...(sent.cookie ? { sentCookie: sent.cookie } : {}),
+            ...(tabTitle(tab) ? { title: tabTitle(tab) } : {}),
+            ...ctx,
+          });
+        }
+      }
+    }
+    return { ok: Boolean(reply.ok), why: reply.why };
+  }
   // The button's "Show" (#703): MDM's window with that download selected.
   if (m.type === "show-download" && isWeb(m.address)) {
     return { ok: Boolean((await native({ showDownload: m.address })).ok) };

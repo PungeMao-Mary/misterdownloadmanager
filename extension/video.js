@@ -1904,6 +1904,8 @@ button:focus-visible { outline: none; }
       ...(c.d.embed ? { embed: true } : {}),
       ...(domSubs.length ? { subs: domSubs } : {}),
     };
+    const __res = typeof pageMediaResources === "function" ? pageMediaResources() : [];
+    if (__res.length) send({ type: "sniff-url", resources: __res }).catch(() => {});
     const l = { state: "pending", at: Date.now(), href: location.href, asked };
     looks.set(c.key, l);
     const alive = () => looks.get(c.key) === l && location.href === l.href;
@@ -1929,7 +1931,8 @@ button:focus-visible { outline: none; }
       // what the tab loaded for it first, then the page. Such a page is rarely one yt-dlp reads
       // (a site's own player, often behind a sign-in), and this asks the app nothing: an MDM
       // that can't look up opened its window with the page, which found no sound in it.
-      const sound = c.d.blob && soundIn(c.v) ? await playedLook(c.v, lookUp, alive) : null;
+      const triedSoundPlayed = Boolean(c.d.blob && soundIn(c.v));
+      const sound = triedSoundPlayed ? await playedLook(c.v, lookUp, alive) : null;
       if (sound && sound.show) l.show = sound.show;
       const { r, s: found } = sound ? { r: null, s: sound } : await lookUp({}, l.at + LOOKUP_MS);
       if (r && r.show) l.show = String(r.show);
@@ -1938,7 +1941,7 @@ button:focus-visible { outline: none; }
       // #1092: the page found nothing (a feed, a post yt-dlp can't read, a site it doesn't
       // know): what the tab played for this video, when something fits it.
       // Not for an embedded YouTube player (#1965): what its page played is the page's own.
-      if (!sound && !c.d.embed && playedWanted(s) && alive()) {
+      if (!sound && !c.d.embed && !(triedSoundPlayed && s && s.state === "use-window") && (playedWanted(s) || (s && (s.state === "use-window" || s.state === "late"))) && alive()) {
         // Nothing played yet: the stream its page wrote for it, within the same minute (the
         // look-up ends then, whatever it found).
         const p =
@@ -1987,11 +1990,53 @@ button:focus-visible { outline: none; }
   // its turn (its qualities); "several" when more than one fits and none is clearly this one (said,
   // never guessed). `played`: what it is, for the window too. Null: nothing fits. `lookUp`:
   // startLook's.
+  function pageMediaResources() {
+    const out = new Set();
+    const keep = (u) => {
+      if (typeof u !== "string" || !/^https?:/i.test(u) || out.size >= 40) return;
+      try {
+        const p = new URL(u).pathname.toLowerCase();
+        if (/\.(ts|m4s|m4f|cmfv|cmfa|vtt|srt|ass|png|jpe?g|gif|webp|svg|css|js|woff2?|json)$/i.test(p)) return;
+        if (/\.(m3u8|mpd|mp4|m4v|webm|mkv|mov|flv|mp3|m4a|aac|flac|ogg|oga|ogv|wav|opus)$/.test(p)) out.add(u);
+      } catch {
+        // Ignore invalid URL.
+      }
+    };
+    try {
+      for (const e of performance.getEntriesByType("resource") || []) keep(e && e.name);
+    } catch {
+      // Performance API unavailable.
+    }
+    try {
+      for (const el of document.querySelectorAll("video, audio, source")) {
+        keep(el.currentSrc);
+        keep(el.src);
+      }
+    } catch {
+      // DOM unavailable.
+    }
+    return [...out];
+  }
+
+  function sniffState(candidates, preferredUrl) {
+    const list = Array.isArray(candidates) ? candidates.filter((x) => x && typeof x.url === "string" && /^https?:/i.test(x.url)) : [];
+    if (preferredUrl && !list.some((x) => x.url === preferredUrl)) {
+      list.unshift({ url: preferredUrl, stream: /\.(m3u8|mpd)(?:[?#]|$)/i.test(preferredUrl), ext: /\.m3u8/i.test(preferredUrl) ? "HLS" : /\.mpd/i.test(preferredUrl) ? "DASH" : "MEDIA", size: 0, height: 0, duration: 0 });
+    }
+    return list.length ? { state: "ready", sniffed: true, candidates: list, ...(preferredUrl ? { played: preferredUrl } : {}) } : null;
+  }
+
   async function playedLook(v, lookUp, alive) {
-    const r = await within(send({ type: "video-played", ...playedFacts(v) }), LOOKUP_MS);
-    if (r && Number(r.several) > 0) return { state: "several" };
+    const r = await within(send({ type: "video-played", ...playedFacts(v), wantCandidates: true, resources: pageMediaResources() }), LOOKUP_MS);
+    if (!alive()) return null;
+    const cands = r && Array.isArray(r.candidates) ? r.candidates : [];
+    if (r && Number(r.several) > 0) {
+      return sniffState(cands) || { state: "several" };
+    }
     const p = r && r.played;
-    if (!p || typeof p.url !== "string" || !/^https?:/i.test(p.url) || !alive()) return null;
+    if (!p || typeof p.url !== "string" || !/^https?:/i.test(p.url)) {
+      return sniffState(cands);
+    }
     if (!p.stream) {
       return {
         state: "ready",
@@ -2001,9 +2046,15 @@ button:focus-visible { outline: none; }
         ext: String(p.ext || "").slice(0, 8),
         height: Number(p.height) || v.videoHeight || 0,
         size: Number(p.size) || 0,
+        ...(cands.length ? { candidates: cands } : {}),
       };
     }
     const { r: again, s } = await lookUp({ played: p.url }, Date.now() + LOOKUP_MS);
+    const hasChoices = s && s.state === "ready" && Array.isArray(s.choices) && s.choices.length > 0;
+    if (!hasChoices) {
+      const fb = sniffState(cands, p.url);
+      if (fb) return fb;
+    }
     return { ...s, played: p.url, ...(again && again.show ? { show: String(again.show) } : {}) };
   }
 
@@ -2331,7 +2382,8 @@ button:focus-visible { outline: none; }
   const MAX_SOUND_H = 480;
   function soundBox(a) {
     if (!a || !a.isConnected || !/^(?:https?|blob):/i.test(a.currentSrc || "")) return null;
-    if (!a.controls && a.paused && !(a.played && a.played.length)) return null;
+    const isLongHttpAudio = /^https?:/i.test(a.currentSrc || "") && Number.isFinite(Number(a.duration)) && Number(a.duration) >= CLIP_S;
+    if (!a.controls && a.paused && !(a.played && a.played.length) && !isLongHttpAudio) return null;
     const own = a.getBoundingClientRect();
     if (own.width >= MIN_W && own.height >= MIN_AUDIO_H) return null;
     for (let n = a.parentElement, i = 0; n && i < SOUND_UP; n = n.parentElement, i += 1) {
@@ -3298,7 +3350,33 @@ button:focus-visible { outline: none; }
     note.classList.remove("warn");
     note.replaceChildren();
     const best = bestOf(look);
-    if (look && look.file) {
+    if (look && look.sniffed && Array.isArray(look.candidates) && look.candidates.length) {
+      const cap = document.createElement("div");
+      cap.className = "cap";
+      cap.dataset.kind = "video";
+      cap.textContent = lang.startsWith("zh") ? "\u5df2\u55c5\u63a2\u5a92\u4f53" : "Sniffed media";
+      rows.append(cap);
+      look.candidates.forEach((cand, idx) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("role", "menuitem");
+        b.className = idx === 0 ? "top sel" : "";
+        b.dataset.sniff = cand.url;
+        b.title = cand.url;
+        const meta = [];
+        if (cand.height) meta.push(`${cand.height}p`);
+        if (cand.duration) meta.push(durationText(cand.duration));
+        if (cand.stream) meta.push("STREAM");
+        const sizeStr = cand.size > 0 ? sizeText(cand.size, lang) : "";
+        b.append(
+          span("n", String(idx + 1)),
+          span("q", String(cand.ext || "MEDIA").slice(0, 6)),
+          span("f", meta.join(" \u00b7 ") || cand.url.split("?")[0].split("/").pop().slice(0, 32)),
+          span("z", sizeStr),
+        );
+        rows.append(b);
+      });
+    } else if (look && look.file) {
       rows.append(topRow(best, { file: true }));
     } else if (look && look.state === "pending") {
       // Looking: the best already takes a click; its lines come when it ends.
@@ -3581,6 +3659,16 @@ button:focus-visible { outline: none; }
       return;
     }
     if (b.dataset.filter !== undefined) return setFilter(b.dataset.filter, b.dataset.value || "");
+    if (b.dataset.sniff !== undefined) {
+      const targetUrl = b.dataset.sniff;
+      closeMenu();
+      setStatus({ state: "sending", text: t("video_sending") });
+      send({ type: "sniff-download", url: targetUrl }).then((reply) => {
+        if (reply && reply.ok) setStatus({ state: "ok", text: t("video_sent") }, 4000);
+        else setStatus({ state: "err", text: reply && reply.why === "drm" ? t("video_drm") : t("video_failed") }, 5000);
+      });
+      return;
+    }
     if (b.dataset.choice !== undefined) return download({ choice: Number(b.dataset.choice), token: b.dataset.token });
     if (b.dataset.row !== undefined) return download();
     run(b.dataset.act);
