@@ -916,6 +916,9 @@ enum PieceError {
     /// The site's bot check refused it on the browser-like connection too (#1289): neither a
     /// new list nor another try gets past it.
     Refused(String),
+    /// Refused for want of a site rule's sign-in, kept back from its http address
+    /// ([`refused_without`]): only the rule's own box changes that.
+    KeptBack(String),
     Stopped,
 }
 
@@ -937,6 +940,8 @@ struct Run {
     /// The engine's options, the browser-like connection's (its proxy, DNS, adapter).
     opts: mdm_engine::Options,
     headers: HeaderMap,
+    /// The page or the playlist that named the pieces came over HTTPS ([`site_rules`]).
+    secure: bool,
     pieces: Mutex<Vec<Piece>>,
     /// Bumped when the list is asked again: a piece of an older list asks again with the new.
     generation: AtomicU64,
@@ -986,12 +991,14 @@ struct Run {
 /// under `limiter` (the download's own limit) and the engine's `opts` (its client, the limit for
 /// all downloads, retries); then join them in order into the `target` file, or leave each in its
 /// own (a gallery's: a file already there isn't counted as downloaded now). With `browser`, the
-/// browser-like connection the playlist needed, every piece goes on it from the start.
+/// browser-like connection the playlist needed, every piece goes on it from the start. `secure`:
+/// what named the pieces (their playlist, their page) came over HTTPS.
 #[allow(clippy::too_many_arguments)]
 pub async fn download(
     pieces: Vec<Piece>,
     target: Target,
     headers: HeaderMap,
+    secure: bool,
     opts: mdm_engine::Options,
     limiter: Arc<Limiter>,
     cancel: CancellationToken,
@@ -1108,6 +1115,7 @@ pub async fn download(
         browser: Mutex::new(browser),
         opts: opts.clone(),
         headers,
+        secure,
         pieces: Mutex::new(pieces),
         generation: AtomicU64::new(0),
         next: AtomicUsize::new(0),
@@ -1173,6 +1181,7 @@ pub async fn download(
             | PieceError::Again(e)
             | PieceError::Down(e)
             | PieceError::Busy(e, _)
+            | PieceError::KeptBack(e)
             | PieceError::Refused(e),
         ) => {
             return Ended::Failed(e);
@@ -1327,6 +1336,7 @@ async fn connection(run: Arc<Run>, c: usize) -> Result<(), PieceError> {
                     PieceError::Dead(e)
                     | PieceError::Forbidden(e)
                     | PieceError::Gone(e)
+                    | PieceError::KeptBack(e)
                     | PieceError::Refused(e),
                 ) if run.files.is_some() => {
                     run.shared
@@ -1439,6 +1449,9 @@ async fn connection(run: Arc<Run>, c: usize) -> Result<(), PieceError> {
                 }
                 Err(PieceError::Refused(e)) => {
                     return Err(PieceError::Refused(format!("piece {}: {e}", i + 1)));
+                }
+                Err(PieceError::KeptBack(e)) => {
+                    return Err(PieceError::KeptBack(format!("piece {}: {e}", i + 1)));
                 }
                 Err(PieceError::Dead(e)) => {
                     run.shared.note(format!("Piece {}: {e}", i + 1));
@@ -1782,8 +1795,21 @@ impl Run {
 /// (#1778), a rule's header replaces the one of its name, a rule's User-Agent is the request's,
 /// and the headers MDM sets itself (a Range) are never a rule's. Asked for each address a
 /// request goes to, its redirects' too: a rule's headers are for the sites it names.
-pub(crate) fn site_headers(url: &Url) -> HeaderMap {
+fn site_headers(url: &Url) -> mdm_engine::ruleheaders::Ruled {
     crate::ruleheaders::headers_of(&crate::proc::site_settings(url))
+}
+
+/// [`site_headers`] for the requests of one stream. `secure`: its page or its playlist came over
+/// HTTPS (`RuleHeaders::after_https`).
+pub(crate) fn site_rules(secure: bool) -> mdm_engine::ruleheaders::RuleHeaders {
+    mdm_engine::ruleheaders::RuleHeaders::new(site_headers).after_https(secure)
+}
+
+/// Why `status` refused a request that went without a site rule's sign-in (`kept_back`): the
+/// rule has a box for it, and nothing else gets past this.
+pub(crate) fn refused_without(kept_back: bool, status: reqwest::StatusCode) -> Option<String> {
+    (kept_back && matches!(status.as_u16(), 401 | 403))
+        .then(|| mdm_engine::Error::RuleKeptBack(status).to_string())
 }
 
 /// Most redirects a request follows, as the engine's do.
@@ -1818,24 +1844,22 @@ impl Direct {
 
     /// `GET url` with `headers` (the stream's own; its credentials stay on their site), and at
     /// each address the site rules' for it in place of those of their names, as they go on that
-    /// kind of connection (`mdm_engine::ruleheaders::for_connection`).
+    /// kind of connection (`mdm_engine::ruleheaders::for_connection`; `secure`: `url` was named
+    /// over HTTPS). Also whether the request that got the answer went without some of them.
     pub(crate) async fn get(
         &self,
         url: &Url,
         headers: &HeaderMap,
-    ) -> Result<reqwest::Response, String> {
+        mut secure: bool,
+    ) -> Result<(reqwest::Response, bool), String> {
         let (mut url, mut headers) = (url.clone(), headers.clone());
-        // An address on the way was HTTPS.
-        let mut secure = false;
         for _ in 0..=REDIRECTS {
             secure |= url.scheme() == "https";
+            let (ruled, kept_back) =
+                mdm_engine::ruleheaders::for_connection(site_headers(&url), &url, secure);
             let mut sent = headers.clone();
             // Each replaces the one of its name.
-            sent.extend(mdm_engine::ruleheaders::for_connection(
-                site_headers(&url),
-                &url,
-                secure,
-            ));
+            sent.extend(ruled);
             let resp = self
                 .client(&url)?
                 .get(url.clone())
@@ -1851,7 +1875,7 @@ impl Direct {
                 .filter(|to| matches!(to.scheme(), "http" | "https"));
             // An answer that leads nowhere is the answer.
             let Some(next) = next else {
-                return Ok(resp);
+                return Ok((resp, kept_back));
             };
             headers = mdm_engine::scoped_headers(&headers, &url, &next);
             url = next;
@@ -1881,9 +1905,12 @@ async fn ask(
         None => {
             let sent = tokio::select! {
                 _ = run.cancel.cancelled() => return Err(PieceError::Stopped),
-                r = run.direct.get(url, &headers) => r,
+                r = run.direct.get(url, &headers, run.secure) => r,
             };
-            let resp = sent.map_err(PieceError::Again)?;
+            let (resp, kept_back) = sent.map_err(PieceError::Again)?;
+            if let Some(why) = refused_without(kept_back, resp.status()) {
+                return Err(PieceError::KeptBack(format!("{what}: {why}")));
+            }
             if !browserlike::refuses_programs(resp.status(), resp.headers()) {
                 return Ok(Answer::Http(resp));
             }
@@ -1893,14 +1920,18 @@ async fn ask(
             }
         }
     };
+    let rules = site_rules(run.secure);
     let answer = match browser
-        .get(url.clone(), headers, site_headers, &run.cancel)
+        .get(url.clone(), headers, rules.clone(), &run.cancel)
         .await
     {
         Ok(a) => a,
         Err(mdm_engine::Error::Cancelled) => return Err(PieceError::Stopped),
         Err(e) => return Err(PieceError::Again(format!("{what}: {e}"))),
     };
+    if let Some(why) = refused_without(rules.kept_back(), answer.status) {
+        return Err(PieceError::KeptBack(format!("{what}: {why}")));
+    }
     // Before any piece came, a 401 or 403 there too is the site refusing (#3370), not an
     // address that expired.
     let first = !run.came.load(Ordering::SeqCst) && matches!(answer.status.as_u16(), 401 | 403);
@@ -2431,6 +2462,7 @@ mod tests {
             pieces,
             Target::Files(paths.clone()),
             HeaderMap::new(),
+            false,
             opts,
             Arc::new(Limiter::new(None)),
             CancellationToken::new(),
@@ -2477,6 +2509,7 @@ mod tests {
             list,
             Target::Join(dir.path().join("v.ts"), "test".into()),
             HeaderMap::new(),
+            false,
             opts,
             Arc::new(Limiter::new(None)),
             CancellationToken::new(),
@@ -2690,6 +2723,7 @@ mod tests {
             list,
             Target::Join(dir.join("v.ts"), "test".into()),
             headers,
+            false,
             opts,
             Arc::new(Limiter::new(None)),
             CancellationToken::new(),
@@ -3490,6 +3524,7 @@ mod tests {
             list,
             Target::Join(path.clone(), "test".into()),
             HeaderMap::new(),
+            false,
             opts,
             Arc::new(Limiter::new(None)),
             CancellationToken::new(),

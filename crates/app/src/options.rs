@@ -6045,7 +6045,7 @@ impl OptionsDialog {
                 ctx,
                 "opt-site-rule",
                 title,
-                [460.0, 390.0],
+                [460.0, 432.0],
                 false,
                 LIGHT_BG(),
                 |ui, o| {
@@ -6112,6 +6112,7 @@ impl OptionsDialog {
                                     site,
                                     user_agent: e.user_agent.unwrap_or_default(),
                                     browser_like: e.browser_like,
+                                    http_too: e.http_too,
                                     headers: e.headers,
                                     proxy: e.proxy,
                                     proxy_user: e.proxy_login.0,

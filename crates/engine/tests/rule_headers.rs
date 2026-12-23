@@ -113,6 +113,83 @@ async fn each_request_carries_the_headers_of_its_own_address() {
     }
 }
 
+/// A download that leads to an http address: from an https one, the rule's sign-in goes there only
+/// by the user's choice, and a refusal without it is told as that; from an http one, always. On
+/// MDM's own connection and the browser-like one, and for a download whose address was named
+/// over https (`RuleHeaders::after_https`).
+#[tokio::test]
+async fn the_choice_about_http_addresses() {
+    use mdm_engine::ruleheaders::Ruled;
+    use reqwest::header::{AUTHORIZATION, COOKIE};
+    let ways: &[bool] = if mdm_engine::browserlike::AVAILABLE {
+        &[false, true]
+    } else {
+        &[false]
+    };
+    for browser_first in ways {
+        for from in ["https", "http", "named over https"] {
+            for chosen in [true, false] {
+                let what = format!("{from}, chosen {chosen}, browser {browser_first}");
+                let config = Config {
+                    tls: from == "https",
+                    ..Config::default()
+                };
+                let first = LabServer::start(config).await.unwrap();
+                let last = lab().await;
+                let file = last.url("/gen/1M/f.bin?seed=4&require_cookie=rule");
+                let url = match from {
+                    "named over https" => file,
+                    _ => first.url(&format!("/logged/redirect?to={}", enc(&file))),
+                };
+                let port = last.addr().port();
+                let rules = RuleHeaders::new(move |url| {
+                    let mut out = Ruled::default();
+                    if url.port() == Some(port) {
+                        for (name, value) in [(COOKIE, "rule=1"), (AUTHORIZATION, "Bearer rule")] {
+                            out.headers
+                                .insert(name.clone(), HeaderValue::from_static(value));
+                            if chosen {
+                                out.plain.push(name);
+                            }
+                        }
+                    }
+                    out
+                })
+                .after_https(from == "named over https");
+                let options = Options {
+                    browser_first: *browser_first,
+                    extra_roots: first.ca_der().into_iter().collect(),
+                    ..opts(rules)
+                };
+                let dir = tempfile::tempdir().unwrap();
+                let req = Request {
+                    url: url.parse().unwrap(),
+                    headers: HeaderMap::new(),
+                    dest: Destination::Dir(dir.path().to_owned()),
+                };
+                let got = Download::start(req, options).wait().await;
+                let sent = chosen || from == "http";
+                match got {
+                    Ok(out) => assert!(sent && out.size == 1 << 20, "{what}"),
+                    Err(e) => {
+                        assert!(!sent, "{what}: {e}");
+                        assert!(
+                            matches!(e, mdm_engine::Error::RuleKeptBack(s) if s.as_u16() == 403),
+                            "{what}: {e}"
+                        );
+                    }
+                }
+                last.settled().await;
+                assert!(!last.log().is_empty(), "{what}");
+                for e in last.log() {
+                    let [.., cookie, login] = carried(&e);
+                    assert_eq!([cookie, login], [sent; 2], "{what}: {e:?}");
+                }
+            }
+        }
+    }
+}
+
 /// A link that expires while it downloads is renewed from the address it came from, and a
 /// stopped download goes on: each request still carries its own address's.
 #[tokio::test]
@@ -301,7 +378,10 @@ async fn the_connection_of_other_parts() {
     };
     let own = HeaderMap::new();
     let c = mdm_engine::browserlike::Connection::new(&o, &url, &own).unwrap();
-    let answer = c.get(url, own, site, &Default::default()).await.unwrap();
+    let answer = c
+        .get(url, own, RuleHeaders::new(site), &Default::default())
+        .await
+        .unwrap();
     assert_eq!(answer.status, 200);
     drop(answer);
     ruled.settled().await;
@@ -362,7 +442,10 @@ async fn the_connection_of_other_parts_follows_the_engines_rule() {
     };
     let own = HeaderMap::new();
     let c = mdm_engine::browserlike::Connection::new(&o, &url, &own).unwrap();
-    let answer = c.get(url, own, site, &Default::default()).await.unwrap();
+    let answer = c
+        .get(url, own, RuleHeaders::new(site), &Default::default())
+        .await
+        .unwrap();
     assert_eq!(answer.status, 200);
     drop(answer);
     all_carried(&first, [true; 5], "http from the start").await;

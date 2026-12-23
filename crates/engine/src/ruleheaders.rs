@@ -4,19 +4,41 @@
 //! for its own address.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 use url::Url;
 
 use crate::cookies::CookieJar;
 
+/// What the rules add to a request to one address. `plain`: the names among them that go over
+/// plain HTTP wherever the request came from, by the user's choice in the rule.
+#[derive(Clone, Default)]
+pub struct Ruled {
+    pub headers: HeaderMap,
+    pub plain: Vec<HeaderName>,
+}
+
+impl From<HeaderMap> for Ruled {
+    fn from(headers: HeaderMap) -> Ruled {
+        Ruled {
+            headers,
+            plain: Vec::new(),
+        }
+    }
+}
+
 /// What the site rules add to a request, by its address (`Options::rule_headers`). A User-Agent
 /// among the headers is sent there in place of the download's.
 #[derive(Clone)]
 pub struct RuleHeaders {
-    at: Arc<dyn Fn(&Url) -> HeaderMap + Send + Sync>,
+    at: Arc<dyn Fn(&Url) -> Ruled + Send + Sync>,
     /// The user's own choices for this download, which come before the rules' of their names.
     chosen: Vec<HeaderName>,
+    /// The download's address was itself named over HTTPS ([`RuleHeaders::after_https`]).
+    secure: bool,
+    /// Whether the last request went without something the rules have ([`for_connection`]).
+    kept_back: Arc<AtomicBool>,
 }
 
 /// Never the headers: they can be credentials.
@@ -30,11 +52,26 @@ impl std::fmt::Debug for RuleHeaders {
 
 impl RuleHeaders {
     /// `at` gives the headers the rules add to a request to an address.
-    pub fn new(at: impl Fn(&Url) -> HeaderMap + Send + Sync + 'static) -> RuleHeaders {
+    pub fn new<R: Into<Ruled>>(at: impl Fn(&Url) -> R + Send + Sync + 'static) -> RuleHeaders {
         RuleHeaders {
-            at: Arc::new(at),
+            at: Arc::new(move |url| at(url).into()),
             chosen: Vec::new(),
+            secure: false,
+            kept_back: Default::default(),
         }
+    }
+
+    /// The same for a download whose address a page or a playlist gave: over HTTPS (`secure`),
+    /// its first request counts as one that came from there ([`for_connection`]).
+    pub fn after_https(mut self, secure: bool) -> RuleHeaders {
+        self.secure |= secure;
+        self
+    }
+
+    /// Whether the last request went without something the rules have, for its connection's
+    /// sake: a refusal is then told as that ([`crate::Error::RuleKeptBack`]).
+    pub fn kept_back(&self) -> bool {
+        self.kept_back.load(Ordering::Relaxed)
     }
 
     /// The user chose this download's own `name`: no rule's replaces it.
@@ -47,11 +84,11 @@ impl RuleHeaders {
     /// What the rules add to a request to `url` whose own headers are `own`. A header of the
     /// user's choice comes first where the request still carries it; the User-Agent, which the
     /// options may hold instead, always.
-    pub(crate) fn at(&self, url: &Url, own: &HeaderMap) -> HeaderMap {
+    pub(crate) fn at(&self, url: &Url, own: &HeaderMap) -> Ruled {
         let mut add = (self.at)(url);
         for name in &self.chosen {
             if *name == header::USER_AGENT || own.contains_key(name) {
-                add.remove(name);
+                add.headers.remove(name);
             }
         }
         add
@@ -59,13 +96,15 @@ impl RuleHeaders {
 
     /// The User-Agent the rules give requests to `url`, unless the user chose another.
     pub fn agent_at(&self, url: &Url) -> Option<HeaderValue> {
-        self.at(url, &HeaderMap::new()).remove(header::USER_AGENT)
+        self.at(url, &HeaderMap::new())
+            .headers
+            .remove(header::USER_AGENT)
     }
 
     /// Whether the rules add anything at either end of a redirect: such a redirect is followed
     /// by hand, its next request made with the headers of its own address.
     pub(crate) fn touch(&self, from: &Url, to: &Url) -> bool {
-        !(self.at)(from).is_empty() || !(self.at)(to).is_empty()
+        !(self.at)(from).headers.is_empty() || !(self.at)(to).headers.is_empty()
     }
 }
 
@@ -89,13 +128,24 @@ pub(crate) fn dress(
 
 /// What the rules add (`ruled`) to a request to `url`, as it goes on that kind of connection.
 /// `secure`: this request, or an earlier one it was redirected from, went over HTTPS. As
-/// everywhere in MDM, credentials then don't go over plain HTTP, a rule's neither. Its other
-/// headers do, and so does everything where the way was plain HTTP from its start.
-pub fn for_connection(mut ruled: HeaderMap, url: &Url, secure: bool) -> HeaderMap {
-    if secure && url.scheme() != "https" {
-        crate::download::drop_credentials(&mut ruled);
+/// everywhere in MDM, credentials then don't go over plain HTTP, a rule's neither, unless the
+/// user chose so in the rule ([`Ruled::plain`]). Its other headers do, and so does everything
+/// where the way was plain HTTP from its start. Also whether anything stayed behind.
+pub fn for_connection(ruled: Ruled, url: &Url, secure: bool) -> (HeaderMap, bool) {
+    let mut out = ruled.headers;
+    if !secure || url.scheme() == "https" {
+        return (out, false);
     }
-    ruled
+    let had = out.len();
+    let chosen: Vec<_> = ruled
+        .plain
+        .into_iter()
+        .filter_map(|name| out.get(&name).cloned().map(|value| (name, value)))
+        .collect();
+    crate::download::drop_credentials(&mut out);
+    out.extend(chosen);
+    let kept_back = out.len() < had;
+    (out, kept_back)
 }
 
 /// The first half of [`dress`], before the request's cookies are looked at: its own headers,
@@ -110,8 +160,12 @@ pub(crate) fn split(
 ) -> (HeaderMap, HeaderMap) {
     let mut own = own.clone();
     let ruled = rules.map(|r| r.at(url, &own)).unwrap_or_default();
-    let secure = secure || jar.is_some_and(CookieJar::went_secure);
-    let ruled = for_connection(ruled, url, secure);
+    let secure =
+        secure || rules.is_some_and(|r| r.secure) || jar.is_some_and(CookieJar::went_secure);
+    let (ruled, kept_back) = for_connection(ruled, url, secure);
+    if let Some(rules) = rules {
+        rules.kept_back.store(kept_back, Ordering::Relaxed);
+    }
     if ruled.contains_key(header::COOKIE) {
         own.remove(header::COOKIE);
     }
@@ -225,6 +279,50 @@ mod tests {
             assert_eq!(text(&sent, "authorization"), "-");
             assert_eq!(text(&sent, "cookie"), "-");
             assert_eq!(text(&sent, "x-key"), "rule");
+        }
+    }
+
+    /// The user's choice in the rule: what it names goes over plain HTTP after HTTPS too, the
+    /// rest still doesn't, and a download named over HTTPS counts from its first request.
+    #[test]
+    fn the_users_choice_goes_over_plain_http_too() {
+        let choice = |plain: &'static [HeaderName]| {
+            RuleHeaders::new(move |_| Ruled {
+                headers: map(ALL),
+                plain: plain.to_vec(),
+            })
+        };
+        let plain = u("http://ruled.test/f");
+        for (chosen, cookie, login, kept_back) in [
+            (&[][..], "-", "-", true),
+            (&[header::COOKIE][..], "k=rule", "-", true),
+            (
+                &[header::COOKIE, header::AUTHORIZATION][..],
+                "k=rule",
+                "Bearer rule",
+                false,
+            ),
+        ] {
+            for (r, secure) in [
+                (choice(chosen), true),
+                (choice(chosen).after_https(true), false),
+            ] {
+                let sent = dress(Some(&r), &plain, &HeaderMap::new(), None, secure);
+                assert_eq!(text(&sent, "cookie"), cookie);
+                assert_eq!(text(&sent, "authorization"), login);
+                assert_eq!(text(&sent, "x-key"), "rule");
+                assert_eq!(r.kept_back(), kept_back);
+                // Its next request over HTTPS carries everything again.
+                let sent = dress(
+                    Some(&r),
+                    &u("https://ruled.test/f"),
+                    &HeaderMap::new(),
+                    None,
+                    secure,
+                );
+                assert_eq!(text(&sent, "authorization"), "Bearer rule");
+                assert!(!r.kept_back());
+            }
         }
     }
 

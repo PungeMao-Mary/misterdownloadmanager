@@ -155,6 +155,12 @@ const SITE_RULE: &[(&str, &str, How)] = &[
         How::Pair(&How::Plain, &How::Plain),
     ),
     (
+        "http_too",
+        // i18n: Import settings: a site rule's box: its sign-in goes to http addresses too
+        crate::i18n::mark("Sign-in to http addresses too"),
+        How::Plain,
+    ),
+    (
         "proxy",
         crate::i18n::mark("Proxy"),
         How::Words(RULE_PROXY, true),

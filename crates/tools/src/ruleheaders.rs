@@ -1,28 +1,27 @@
 //! The site rules' headers (Options → Connection → Site rules, #1778) as the engine asks for
 //! them: for the address of each request a download makes. The app and the command line share it.
 
+use mdm_engine::ruleheaders::{RuleHeaders, Ruled};
 use mdm_ipc::siterules::{self, Applied, SiteRule};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, USER_AGENT};
+use reqwest::header::{HeaderName, HeaderValue, USER_AGENT};
 
 /// What `rules` add to a download's requests; None when none of them sets a header or a
 /// User-Agent.
-pub fn rule_headers(rules: &[SiteRule]) -> Option<mdm_engine::ruleheaders::RuleHeaders> {
+pub fn rule_headers(rules: &[SiteRule]) -> Option<RuleHeaders> {
     let rules: Vec<SiteRule> = rules
         .iter()
         .filter(|r| !r.headers.is_empty() || !r.user_agent.trim().is_empty())
         .cloned()
         .collect();
-    (!rules.is_empty()).then(|| {
-        mdm_engine::ruleheaders::RuleHeaders::new(move |url| {
-            headers_of(&siterules::for_url(&rules, &[], url))
-        })
-    })
+    (!rules.is_empty())
+        .then(|| RuleHeaders::new(move |url| headers_of(&siterules::for_url(&rules, &[], url))))
 }
 
 /// The headers `site`, what the rules give an address, adds to a request there: a rule's own
-/// User-Agent before one among its headers, and none MDM sets itself (a Range).
-pub(crate) fn headers_of(site: &Applied) -> HeaderMap {
-    let mut out = HeaderMap::new();
+/// User-Agent before one among its headers, and none MDM sets itself (a Range); and
+/// which of them the rules let go over plain HTTP.
+pub(crate) fn headers_of(site: &Applied) -> Ruled {
+    let mut out = Ruled::default();
     for (name, value) in &site.headers {
         // A header MDM sets itself, or one the engine couldn't send (a hand-edited
         // file), is left out.
@@ -36,12 +35,15 @@ pub(crate) fn headers_of(site: &Applied) -> HeaderMap {
             HeaderName::from_bytes(name.as_bytes()),
             HeaderValue::from_str(value),
         ) {
-            out.insert(n, v);
+            if site.over_http.iter().any(|o| o.eq_ignore_ascii_case(name)) {
+                out.plain.push(n.clone());
+            }
+            out.headers.insert(n, v);
         }
     }
     // The rules' own User-Agent, before one among their headers.
     if let Some(Ok(agent)) = site.user_agent.as_deref().map(HeaderValue::from_str) {
-        out.insert(USER_AGENT, agent);
+        out.headers.insert(USER_AGENT, agent);
     }
     out
 }

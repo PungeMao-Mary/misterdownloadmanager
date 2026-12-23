@@ -15,6 +15,16 @@ pub fn describe(e: &Error) -> String {
             t("the server answered {status}"),
             &[("status", &ltr(&s.to_string()))],
         ),
+        Error::RuleKeptBack(s) => fmt(
+            // i18n: why a download failed: the site refused it ({status}: 401 or 403) because MDM left out the sign-in the user set for the site (Options → Connection → Site rules), the address being http and not https. {box}: the check box's own text, as in the Site rule window
+            t(
+                "the server answered {status}: MDM didn't send this site rule's sign-in to an unprotected (http) address. To send it, tick \"{box}\" in Options → Connection → Site rules",
+            ),
+            &[
+                ("status", &ltr(&s.to_string())),
+                ("box", t(crate::requestedit::HTTP_TOO)),
+            ],
+        ),
         // i18n: why a download failed: the site's bot check (Cloudflare) lets browsers through, not programs. Alt+click: the link clicked with the Alt key held, which leaves the download to the browser
         Error::BotCheck => t("this site lets only browsers through; Alt+click the link").to_owned(),
         Error::Throttled(s, _) => fmt(

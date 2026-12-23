@@ -472,6 +472,12 @@ pub enum Error {
     Http(Arc<reqwest::Error>),
     #[error("server answered {0}")]
     Status(StatusCode),
+    /// 401 or 403 to a request that went without a site rule's sign-in, its address being plain
+    /// HTTP (`ruleheaders::for_connection`): the rule has a box for it.
+    #[error(
+        "the server answered {0}: the site rule's sign-in isn't sent to unprotected (http) addresses unless the rule's box \"Send the sign-in to http addresses too\" is ticked"
+    )]
+    RuleKeptBack(StatusCode),
     /// The site's bot check refused the request: it lets browsers through, not programs (#376).
     /// Cloudflare says so in its answer (`cf-mitigated: challenge`).
     #[error("the site's bot check refused the download")]
@@ -598,7 +604,7 @@ impl Error {
     /// host's, #701). A fresh address for the same file (Refresh download address, the browser's
     /// next download of it) is what helps; the interface waits for one.
     pub fn wants_new_address(&self) -> bool {
-        matches!(self, Error::Status(s) if matches!(s.as_u16(), 401 | 403 | 404 | 410))
+        matches!(self, Error::Status(s) | Error::RuleKeptBack(s) if matches!(s.as_u16(), 401 | 403 | 404 | 410))
             || matches!(
                 self,
                 Error::LinkExpired | Error::GotWebPage | Error::NotTheFile { .. }
@@ -2149,6 +2155,7 @@ impl Download {
     pub fn start_with(req: Request, opts: Options, kept: Option<KeptAnswer>) -> Download {
         Download::spawn(req.url.clone(), move |shared, cancel| {
             let sh = shared.clone();
+            let rules = opts.rule_headers.clone();
             let body = async move {
                 after_clearing(req.dest.folder(), &cancel).await?;
                 after_settling(&req.dest, &cancel).await?;
@@ -2158,7 +2165,7 @@ impl Download {
                     run_fresh(req, opts, sh, cancel, kept).await
                 }
             };
-            run(body, shared)
+            run(body, rules, shared)
         })
     }
 
@@ -2184,8 +2191,10 @@ impl Download {
             saved.url.clone(),
             on_disk,
             move |shared, cancel| {
+                let rules = opts.rule_headers.clone();
                 run(
                     run_resume(saved, state_file, headers, opts, shared.clone(), cancel),
+                    rules,
                     shared,
                 )
             },
@@ -2210,6 +2219,7 @@ impl Download {
     ) -> Download {
         Download::spawn_showing(req.url.clone(), shown, move |shared, cancel| {
             let sh = shared.clone();
+            let rules = opts.rule_headers.clone();
             let body = async move {
                 after_clearing(req.dest.folder(), &cancel).await?;
                 after_settling(&req.dest, &cancel).await?;
@@ -2241,7 +2251,7 @@ impl Download {
                     }
                 }
             };
-            run(body, shared)
+            run(body, rules, shared)
         })
     }
 
@@ -2264,6 +2274,7 @@ impl Download {
     ) -> Download {
         Download::spawn(req.url.clone(), move |shared, cancel| {
             let sh = shared.clone();
+            let rules = opts.rule_headers.clone();
             let body = async move {
                 after_clearing(req.dest.folder(), &cancel).await?;
                 after_settling(&req.dest, &cancel).await?;
@@ -2284,7 +2295,7 @@ impl Download {
                     _ => run_fresh(req, opts, sh, cancel, kept).await,
                 }
             };
-            run(body, shared)
+            run(body, rules, shared)
         })
     }
 
@@ -3412,6 +3423,7 @@ fn client_with(
 /// Runs a download body and records its final state.
 async fn run(
     body: impl Future<Output = Result<Outcome, Error>>,
+    rules: Option<RuleHeaders>,
     shared: Arc<Shared>,
 ) -> Result<Outcome, Error> {
     let result = body.await.map_err(|e| {
@@ -3422,6 +3434,16 @@ async fn run(
     });
     // Said as it stopped (`Shared::stopping`) when it was downloading.
     let said = shared.view.lock().unwrap().state == State::Stopping;
+    // Refused for want of what a site rule kept back: told as that, with the rule's box.
+    let result = match result {
+        Err(Error::Status(s))
+            if matches!(s.as_u16(), 401 | 403)
+                && rules.as_ref().is_some_and(RuleHeaders::kept_back) =>
+        {
+            Err(Error::RuleKeptBack(s))
+        }
+        other => other,
+    };
     match &result {
         Ok(o) => shared.event(format!("Complete: {}", o.path.display())),
         Err(Error::Cancelled) if said => {}

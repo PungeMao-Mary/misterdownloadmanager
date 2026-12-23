@@ -8172,6 +8172,10 @@
 #. crash report window button: open GitHub's crash report form filled in
 #, machine
 	Send on GitHub	Auf GitHub senden
+#. text in requestedit.rs
+#. Site rule: check box; the sign-in is the rule's Cookie and Authorization headers; http addresses are the unprotected ones (not https)
+#, machine
+	Send the sign-in to http addresses too	Anmeldung auch an http-Adressen senden
 #. text in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 #, machine
 	Send this to a friend:	Dies an einen Freund senden:
@@ -8517,6 +8521,10 @@
 #. the phone's Download video page, under "this site lets only signed-in viewers have this video": opens the site in MDM's own browser to sign in there
 #, machine
 	Sign in with MDM's browser	Mit MDMs Browser anmelden
+#. text in settingsnames.rs
+#. Import settings: a site rule's box: its sign-in goes to http addresses too
+#, machine
+	Sign-in to http addresses too	Anmeldung auch an http-Adressen
 #. text in the Options window
 #. Options → Accounts (Android): where the debrid accounts' sign-ins and the other passwords are kept (encrypted with a key held by Android's keystore)
 #, machine
@@ -9925,6 +9933,10 @@
 #. text in errors.rs
 #, machine
 	the server answered {status}	Der Server hat mit {status} geantwortet.
+#. text in errors.rs
+#. why a download failed: the site refused it ({status}: 401 or 403) because MDM left out the sign-in the user set for the site (Options → Connection → Site rules), the address being http and not https. {box}: the check box's own text, as in the Site rule window
+#, machine
+	the server answered {status}: MDM didn't send this site rule's sign-in to an unprotected (http) address. To send it, tick "{box}" in Options → Connection → Site rules	Der Server hat mit {status} geantwortet: MDM hat die Anmeldung dieser Website-Regel nicht an eine ungeschützte (http-)Adresse gesendet. Um sie zu senden, setzen Sie unter Optionen → Verbindung → Website-Regeln das Häkchen bei „{box}“
 #. text in errors.rs
 #, machine
 	the server can't send parts of the file, so it can't be resumed	Der Server kann keine Dateiteile senden, daher kann der Download nicht fortgesetzt werden.
@@ -11652,6 +11664,10 @@
 #. the phone's Settings → General: a row; what happens when a link added is one already in the downloads list
 #, machine
 	When a link is already in the list	Wenn ein Link bereits in der Liste ist
+#. text in requestedit.rs
+#. Site rule: under the check box "Send the sign-in to http addresses too"; Cookie and Authorization are header names and stay as they are
+#, machine
+	When an https page leads to an http address, this rule's Cookie and Authorization go there too, where others on your network could read them.	Führt eine https-Seite zu einer http-Adresse, gehen Cookie und Authorization dieser Regel auch dorthin, wo andere in Ihrem Netzwerk sie lesen könnten.
 #. text in the Options window
 #, machine
 	When it is off, downloads go on in the main window's list. Double-click one there to see its progress.	Wenn diese Option deaktiviert ist, werden Downloads in der Liste des Hauptfensters fortgesetzt. Doppelklicken Sie dort auf einen Download, um dessen Fortschritt anzuzeigen.

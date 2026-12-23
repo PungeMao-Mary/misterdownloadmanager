@@ -7293,6 +7293,10 @@
 #. text in crashui.rs; text in phonesystem.rs
 #. crash report window button: open GitHub's crash report form filled in
 	Send on GitHub	إرسال عبر GitHub
+#. text in requestedit.rs
+#. Site rule: check box; the sign-in is the rule's Cookie and Authorization headers; http addresses are the unprotected ones (not https)
+#, machine
+	Send the sign-in to http addresses too	إرسال تسجيل الدخول إلى عناوين http أيضًا
 #. text in the Help menu's windows (About, updates, shortcuts, Tell a friend)
 	Send this to a friend:	أرسل هذا إلى صديق:
 #. text in a dialog box; text in the Download video window
@@ -7599,6 +7603,10 @@
 #. the phone's Download video page, under "this site lets only signed-in viewers have this video": opens the site in MDM's own browser to sign in there
 #, machine
 	Sign in with MDM's browser	تسجيل الدخول باستخدام متصفح MDM
+#. text in settingsnames.rs
+#. Import settings: a site rule's box: its sign-in goes to http addresses too
+#, machine
+	Sign-in to http addresses too	تسجيل الدخول إلى عناوين http أيضًا
 #. text in the Options window
 #. Options → Accounts (Android): where the debrid accounts' sign-ins and the other passwords are kept (encrypted with a key held by Android's keystore)
 #, machine
@@ -8857,6 +8865,10 @@
 	The selected quality is no longer available. Choose another quality.	الجودة المحددة لم تعد متوفرة. اختر جودة أخرى.
 #. text in errors.rs
 	the server answered {status}	أجاب الخادم {status}
+#. text in errors.rs
+#. why a download failed: the site refused it ({status}: 401 or 403) because MDM left out the sign-in the user set for the site (Options → Connection → Site rules), the address being http and not https. {box}: the check box's own text, as in the Site rule window
+#, machine
+	the server answered {status}: MDM didn't send this site rule's sign-in to an unprotected (http) address. To send it, tick "{box}" in Options → Connection → Site rules	أجاب الخادم {status}: لم يُرسل MDM تسجيل الدخول في قاعدة الموقع هذه إلى عنوان غير محمي (http). لإرساله، حدّد «{box}» في الخيارات ← الاتصال ← قواعد المواقع
 #. text in errors.rs
 	the server can't send parts of the file, so it can't be resumed	لا يمكن للخادم إرسال أجزاء من الملف، لذلك لا يمكن متابعته
 #. text in errors.rs
@@ -10424,6 +10436,10 @@
 #. the phone's Settings → General: a row; what happens when a link added is one already in the downloads list
 #, machine
 	When a link is already in the list	عندما يكون الرابط موجودا بالفعل في القائمة
+#. text in requestedit.rs
+#. Site rule: under the check box "Send the sign-in to http addresses too"; Cookie and Authorization are header names and stay as they are
+#, machine
+	When an https page leads to an http address, this rule's Cookie and Authorization go there too, where others on your network could read them.	عندما تؤدي صفحة https إلى عنوان http، يُرسَل Cookie و Authorization الخاصان بهذه القاعدة إليه أيضًا، حيث يمكن لآخرين على شبكتك قراءتهما.
 #. text in the Options window
 #, machine
 	When it is off, downloads go on in the main window's list. Double-click one there to see its progress.	عند إيقاف تشغيله، تستمر التنزيلات في قائمة النافذة الرئيسية. انقر نقرا مزدوجا فوق أحدها هناك لرؤية تقدمه.

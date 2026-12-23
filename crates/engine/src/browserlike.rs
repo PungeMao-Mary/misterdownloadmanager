@@ -210,7 +210,7 @@ impl Browser {
         &self,
         url: Url,
         headers: HeaderMap,
-        site: Option<SiteHeaders>,
+        site: Option<crate::ruleheaders::RuleHeaders>,
         ranged: bool,
         cancel: &CancellationToken,
     ) -> Result<(Head, Stream, HeaderMap), Error> {
@@ -233,10 +233,6 @@ impl Browser {
 pub fn refuses_programs(status: StatusCode, headers: &HeaderMap) -> bool {
     crate::download::is_bot_check(status, headers) || status == StatusCode::PRECONDITION_FAILED
 }
-
-/// The headers a request carries at an address for that address's own sake (the site rules',
-/// #3285), on top of its own headers.
-pub type SiteHeaders = fn(&Url) -> HeaderMap;
 
 /// The browser-like connection for requests of MDM's other parts (a stream's pieces, #1289):
 /// made for an address with the options and headers its requests go with, as a download's is
@@ -269,7 +265,7 @@ impl Connection {
         &self,
         url: Url,
         headers: HeaderMap,
-        site: SiteHeaders,
+        site: crate::ruleheaders::RuleHeaders,
         cancel: &CancellationToken,
     ) -> Result<Answer, Error> {
         let ranged = headers.contains_key(reqwest::header::RANGE);
@@ -367,7 +363,7 @@ mod imp {
     use wreq::IntoEmulation;
     use wreq_util::{Emulation, Platform, Profile};
 
-    use super::{Browser, Lease, MAX_REDIRECTS, SiteHeaders, Stream, net_error};
+    use super::{Browser, Lease, MAX_REDIRECTS, Stream, net_error};
     use crate::download::{
         Error, Head, Options, Proxy, add_cookies, cancellable, scoped_headers, set_cookies,
     };
@@ -728,13 +724,13 @@ mod imp {
         b: &Browser,
         url: Url,
         headers: HeaderMap,
-        site: Option<SiteHeaders>,
+        site: Option<RuleHeaders>,
         range: bool,
         cancel: &CancellationToken,
     ) -> Result<(Head, Stream, HeaderMap), Error> {
         // The request's own headers: the rules' for each address are put on its request only.
         let (mut url, mut headers) = (url, headers);
-        let rules = site.map(RuleHeaders::new).or_else(|| b.rules.clone());
+        let rules = site.or_else(|| b.rules.clone());
         // The cookies servers set on the way, where no jar keeps them.
         let mut met = HeaderMap::new();
         // An address on the way was HTTPS (`ruleheaders::for_connection`).

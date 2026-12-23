@@ -111,6 +111,17 @@ pub const PROXY_CHOICES: [&str; 3] = [
     crate::i18n::mark("This proxy:"),
 ];
 
+/// A site rule's box for its sign-in and http addresses (`SiteRule::http_too`), named by the error
+/// it is about too.
+// i18n: Site rule: check box; the sign-in is the rule's Cookie and Authorization headers; http addresses are the unprotected ones (not https)
+pub const HTTP_TOO: &str = crate::i18n::mark("Send the sign-in to http addresses too");
+
+/// What the box does and its risk, in one sentence.
+pub const HTTP_TOO_WHAT: &str = crate::i18n::mark(
+    // i18n: Site rule: under the check box "Send the sign-in to http addresses too"; Cookie and Authorization are header names and stay as they are
+    "When an https page leads to an http address, this rule's Cookie and Authorization go there too, where others on your network could read them.",
+);
+
 /// The fields as typed: a site rule's or a download's ([`For`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestEdit {
@@ -120,6 +131,8 @@ pub struct RequestEdit {
     pub own_conns: bool,
     pub conns: String,
     pub browser_like: bool,
+    /// A site rule's [`HTTP_TOO`].
+    pub http_too: bool,
     /// [`PROXY_CHOICES`]'s index.
     pub proxy: usize,
     pub proxy_addr: String,
@@ -139,6 +152,7 @@ pub struct Edited {
     pub headers: Vec<(String, String)>,
     pub connections: Option<u32>,
     pub browser_like: bool,
+    pub http_too: bool,
     /// As `OwnRequest::proxy` (and `SiteRule::proxy`).
     pub proxy: Option<String>,
     /// A site rule's proxy login: user ("" none), password; empty without a proxy of its own.
@@ -168,6 +182,7 @@ impl RequestEdit {
             own_conns: connections.is_some(),
             conns: connections.unwrap_or(default).to_string(),
             browser_like: rule.browser_like,
+            http_too: rule.http_too,
             proxy,
             proxy_addr,
             proxy_user: rule.proxy_user.clone(),
@@ -188,6 +203,7 @@ impl RequestEdit {
             own_conns: own.connections.is_some(),
             conns: own.connections.unwrap_or(current).to_string(),
             browser_like: false,
+            http_too: false,
             proxy,
             proxy_addr,
             proxy_user: String::new(),
@@ -268,6 +284,7 @@ impl RequestEdit {
             headers,
             connections,
             browser_like: self.what == For::Rule && self.browser_like,
+            http_too: self.what == For::Rule && self.http_too,
             proxy,
             proxy_login,
             mirrors,
@@ -368,6 +385,26 @@ impl RequestEdit {
             self.error = None;
         }
         y += 84.0;
+        if self.what == For::Rule {
+            winui::checkbox_light_until(
+                ui,
+                o + vec2(14.0, y - 2.0),
+                &mut self.http_too,
+                HTTP_TOO,
+                enabled,
+                Some(o.x + right),
+            );
+            let lines = winui::paragraph(
+                &p,
+                o.x + 34.0,
+                o.y + y + 26.0,
+                crate::i18n::t(HTTP_TOO_WHAT),
+                LIGHT_DISABLED(),
+                o.x + right,
+                14.0,
+            );
+            y += 28.0 + 14.0 * lines as f32;
+        }
         // i18n: Site rule / a download's Connection settings: check box before the number box; unticked, the number set in Options → Connection applies
         let conns_caption = crate::i18n::t("Number of connections:");
         let box_x = 14.0 + 16.0 + winui::text_width(&p, conns_caption).ceil() + 14.0;
@@ -701,6 +738,7 @@ mod tests {
         assert_eq!(read.proxy, own.proxy);
         assert_eq!(read.connections, own.connections);
         assert!(!read.browser_like);
+        assert!(!read.http_too);
         let mut bad = edit.clone();
         bad.headers = "X-A 1".into();
         assert!(bad.read(32).is_err());
@@ -716,9 +754,11 @@ mod tests {
             browser_like: true,
             ..Default::default()
         };
-        let edit = RequestEdit::rule(&rule, None, 8);
+        let mut edit = RequestEdit::rule(&rule, None, 8);
+        assert!(!edit.read(32).unwrap().http_too, "off until ticked");
+        edit.http_too = true;
         let read = edit.read(32).unwrap();
-        assert!(read.browser_like);
+        assert!(read.browser_like && read.http_too);
         assert_eq!(read.connections, None, "unticked: the default");
         assert_eq!(read.proxy, None, "As in Options");
         assert_eq!(read.proxy_login, (String::new(), String::new()));
