@@ -568,6 +568,15 @@ impl RequestEdit {
     }
 }
 
+/// How tall the Site rule window is, its site row and OK and Cancel included: the sentence under
+/// [`HTTP_TOO`] takes as many lines as it needs in this language.
+pub fn rule_height(p: &egui::Painter) -> f32 {
+    let room = 460.0 - 14.0 - 34.0;
+    let what = crate::i18n::t(HTTP_TOO_WHAT);
+    let lines = winui::wrap_lines_font(p, winui::tahoma(), what, room).len();
+    390.0 + 28.0 + 14.0 * lines as f32
+}
+
 /// How tall a download's Mirrors box is (#1693): three lines.
 pub const MIRRORS_H: f32 = 54.0;
 
@@ -705,6 +714,27 @@ mod tests {
         };
         apply_own(&direct, &mut headers, &mut opts, 32);
         assert_eq!(opts.proxy, mdm_engine::Proxy::None);
+    }
+
+    /// OK and Cancel stand whole under a rule's fields, with room below them.
+    #[test]
+    fn a_rules_window_has_room_for_its_buttons() {
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        winui::install_fonts(&mut fonts, None);
+        ctx.set_fonts(fonts);
+        let mut edit = RequestEdit::rule(&Default::default(), None, 8);
+        let (mut bottom, mut height) = (0.0, 0.0);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // As the window lays them out: the fields from 66, the buttons 6 below, 21 high.
+            bottom = edit.fields(ui, Pos2::ZERO, 66.0, 460.0, true, 32) + 6.0 + 21.0;
+            height = rule_height(ui.painter());
+        });
+        out.textures_delta.clear();
+        assert!(
+            (8.0..20.0).contains(&(height - bottom)),
+            "{height} {bottom}"
+        );
     }
 
     #[test]

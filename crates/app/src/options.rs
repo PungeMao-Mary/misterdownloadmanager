@@ -6049,11 +6049,13 @@ impl OptionsDialog {
             };
             // Above the list it was opened from, with the keyboard (a question's window): opened
             // with it at once (`/show options:siterule`), the list could cover it.
+            let measure = ctx.layer_painter(egui::LayerId::background());
+            let height = crate::requestedit::rule_height(&measure);
             let rule_out = crate::dialogs::question(
                 ctx,
                 "opt-site-rule",
                 title,
-                [460.0, 432.0],
+                [460.0, height],
                 false,
                 LIGHT_BG(),
                 |ui, o| {
