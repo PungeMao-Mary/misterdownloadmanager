@@ -606,7 +606,7 @@ pub mod tests {
         settle(&mut q, &Picked::Finished(b));
         assert_eq!(
             seen.borrow().given,
-            [a.clone()],
+            std::slice::from_ref(&a),
             "the next row opens nothing"
         );
         open(&mut q, &a);
