@@ -1784,7 +1784,7 @@ function noteMaybe(d, found, sent) {
 
 // What a text starts as: an HLS playlist ("hls"), a DASH manifest ("dash"), or neither ("").
 function manifestKind(text) {
-  const t = String(text).replace(/^﻿/, "").trimStart();
+  const t = String(text).replace(/^\ufeff/, "").trimStart();
   if (t.startsWith("#EXTM3U")) return "hls";
   // An XML declaration, comments, then the MPD element (with a namespace prefix or not), read
   // by a plain scan: each part is skipped once, whatever the text holds.
@@ -1883,7 +1883,7 @@ if (ext.webRequest && ext.webRequest.onSendHeaders) {
       SENT_TYPES,
       // Chromium shows a request's Referer, Origin and Cookie to extensions that ask for its
       // extra headers only; Firefox shows them all and knows no such option.
-      FIREFOX ? ["requestHeaders"] : ["requestHeaders", "extraHeaders"],
+      FIREFOX || SAFARI ? ["requestHeaders"] : ["requestHeaders", "extraHeaders"],
     );
   } catch {
     // A browser without extraHeaders: streams go with their page as the Referer, as before.
@@ -1908,7 +1908,7 @@ if (ext.webRequest && ext.webRequest.onSendHeaders) {
         while (sentTo.size > SENT_TO_MAX) sentTo.delete(sentTo.keys().next().value);
       },
       { urls: ["<all_urls>"], types: ["main_frame", "sub_frame", "other"] },
-      FIREFOX ? ["requestHeaders"] : ["requestHeaders", "extraHeaders"],
+      FIREFOX || SAFARI ? ["requestHeaders"] : ["requestHeaders", "extraHeaders"],
     );
   } catch {
     // A browser without extraHeaders: the stores' cookies only.
@@ -2081,7 +2081,7 @@ function drmKey(a) {
 // {heights, duration, drm, live, children}: `children`, the addresses (without their query) a
 // master playlist names: its variants and renditions, the same stream.
 function parseHls(text, base) {
-  const lines = text.replace(/^﻿/, "").split(/\r?\n/).map((l) => l.trim());
+  const lines = text.replace(/^\ufeff/, "").split(/\r?\n/).map((l) => l.trim());
   if (!lines[0].startsWith("#EXTM3U")) return null;
   const info = { heights: [], duration: 0, drm: false, live: true, children: [] };
   const child = (uri) => {
@@ -2331,7 +2331,7 @@ async function mp4Head(read) {
     } else if (size === 0) {
       size = end - pos;
     }
-    return size >= hdr && /^[\w ©-]{4}$/.test(type) ? { pos, size, type, hdr } : null;
+    return size >= hdr && /^[\w \u00a9-]{4}$/.test(type) ? { pos, size, type, hdr } : null;
   };
   const kids = async function* (parent) {
     const end = parent.pos + parent.size;
@@ -2757,7 +2757,7 @@ function siteNameOf(url) {
 // separator (| - – — · • » : ::), when its letters and digits are the address's own name's
 // (siteNameOf) or its first word's are ("BBC News" on bbc.co.uk); where it starts the title, only
 // when it is that name. The title stays whole when nothing else would be left.
-const TITLE_SEPARATOR = /\s+(?:[|\-–—·•»]|::?)\s+/g;
+const TITLE_SEPARATOR = /\s+(?:[|\-\u2013\u2014\u00b7\u2022\u00bb]|::?)\s+/g;
 function withoutSiteName(title, url) {
   const whole = String(title || "").trim();
   const letters = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -2884,7 +2884,19 @@ async function mediaDownload(tabId, url) {
   // The name the list shows; none when the address names the file as the app would (a server's
   // Content-Disposition may still name it). The title goes too: a file whose address names nothing
   // and whose type only the server or its bytes say is named by it in the app (#800).
-  return handOff({ url: it.url, referrer: page, page: tab.url || page, size: it.size, mime: it.mime, explicit: true, filename: named.own ? "" : named.name, ...(title ? { title } : {}), ...ctx });
+  const sent = it.sent || {};
+  return handOff({
+    url: it.url,
+    referrer: sent.referer || page,
+    page: tab.url || page,
+    size: it.size,
+    mime: it.mime,
+    explicit: true,
+    filename: named.own ? "" : named.name,
+    ...(sent.cookie ? { sentCookie: sent.cookie } : {}),
+    ...(title ? { title } : {}),
+    ...ctx,
+  });
 }
 
 // ---- the hand-off ------------------------------------------------------------------------
@@ -2992,6 +3004,29 @@ async function fileCookies(urls, ctx, pages) {
   }
   const cookies = web.length ? await cookieHeader(web[0], ctx) : "";
   return cookieJar.length ? { cookies, cookieJar } : { cookies };
+}
+
+function withSentCookie(fc, url, rawCookie) {
+  if (typeof rawCookie !== "string" || !rawCookie) return fc;
+  let host = "";
+  let secure = false;
+  try {
+    const u = new URL(url);
+    host = u.hostname;
+    secure = u.protocol === "https:";
+  } catch {
+    return fc;
+  }
+  const jar = Array.isArray(fc.cookieJar) ? [...fc.cookieJar] : [];
+  const known = new Set(jar.map((c) => c.name));
+  for (const pair of rawCookie.split(/;\s*/)) {
+    const at = pair.indexOf("=");
+    const name = at > 0 ? pair.slice(0, at).trim() : "";
+    if (!host || !name || known.has(name) || jar.length >= JAR_MAX) continue;
+    known.add(name);
+    jar.push({ name, value: pair.slice(at + 1), domain: host, hostOnly: true, path: "/", secure });
+  }
+  return { cookies: rawCookie, ...(jar.length ? { cookieJar: jar } : {}) };
 }
 
 async function cookieHeader(url, ctx) {
@@ -3409,7 +3444,7 @@ async function handOff(d) {
     referrer: d.referrer || "",
     ...(d.page && /^https?:\/\//i.test(d.page) && d.page.length <= URL_MAX ? { pageUrl: d.page } : {}),
     // Its address's cookies, and every host's its download went through (#1540).
-    ...(await fileCookies([d.url, ...(d.hops || []), d.finalUrl], d, [d.page, d.referrer])),
+    ...(await withSentCookie(await fileCookies([d.url, ...(d.hops || []), d.finalUrl], d, [d.page, d.referrer]), d.url, d.sentCookie)),
     filename: d.filename || "",
     // The browser's name is only its address's guess (#948, `addressNamed`): the host checks
     // Options' file types by it, and MDM names the file from the server's own answer.
@@ -4510,7 +4545,7 @@ function textAddresses(text, cut = false) {
   const found = new Set();
   const start = /(blob:)?((?:https?|ftps?|ftpes):\/\/|magnet:\?)/gi;
   const starts = /^(?:https?:|ftps?:|ftpes:|magnet:)/i;
-  const ends = /[\s\x00-\x1f\x7f"'<>`{}|\\^“”‘’«»‹›「」『』（）【】《》〈〉，。、；：！？…]/;
+  const ends = /[\s\x00-\x1f\x7f"'<>`{}|\\^\u201c\u201d\u2018\u2019\u00ab\u00bb\u2039\u203a\u300c\u300d\u300e\u300f\uff08\uff09\u3010\u3011\u300a\u300b\u3008\u3009\uff0c\u3002\u3001\uff1b\uff1a\uff01\uff1f\u2026]/;
   // Characters without a width, which pages put in long words to let them break.
   const unseen = /[\u00ad\u200b\u2060\ufeff]/;
   for (let m; (m = start.exec(text)); ) {
@@ -4530,7 +4565,7 @@ function textAddresses(text, cut = false) {
     }
     start.lastIndex = end;
     // A blob: address is the page's own memory, not its site's file.
-    if (m[1] || text[end] === "…" || (cut && end === text.length)) continue;
+    if (m[1] || text[end] === "\u2026" || (cut && end === text.length)) continue;
     let url = text.slice(from, end).replace(new RegExp(unseen, "g"), "").replace(/&amp;/g, "&");
     if (/\.{3}$/.test(url)) continue;
     url = url.replace(/[.,;:!?]+$/, "");
