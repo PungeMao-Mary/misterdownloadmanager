@@ -750,7 +750,7 @@ mod imp {
             // wreq's `header` adds a second (#1494).
             // A site rule's for this address (#1778) are put on last, below.
             secure |= url.scheme() == "https";
-            let (mut sent, mut ruled) =
+            let (mut sent, mut ruled, kept_back) =
                 split(rules.as_ref(), &url, &headers, b.jar.as_deref(), secure);
             // The download's cookie jar (#1540): the Cookie these headers carry for `url` is
             // given to it, and its own header for `url` goes in its place.
@@ -784,6 +784,9 @@ mod imp {
             .await?;
             if let Some(jar) = &b.jar {
                 jar.take(resp.headers(), &url);
+            }
+            if let Some(rules) = &rules {
+                rules.answered(resp.status(), kept_back);
             }
             if resp.status().is_redirection()
                 && let Some(next) = resp

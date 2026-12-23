@@ -422,10 +422,18 @@ impl Options {
         }
     }
 
+    /// These options for one job, and its site rules, which remember that job's refusals only
+    /// ([`RuleHeaders::for_a_job`]).
+    fn for_a_job(mut self) -> (Options, Option<RuleHeaders>) {
+        self.rule_headers = self.rule_headers.map(|r| r.for_a_job());
+        let rules = self.rule_headers.clone();
+        (self, rules)
+    }
+
     /// `own` headers as a request to `url` carries them, the site rules' for it among them: to
     /// look at. The requests put them on themselves ([`Ask`]).
     pub(crate) fn headers_at(&self, url: &Url, own: &HeaderMap) -> HeaderMap {
-        dress(self.rule_headers.as_ref(), url, own, None, false)
+        dress(self.rule_headers.as_ref(), url, own, None, false).0
     }
 
     /// `request_cap`, when it applies: some bytes, without a form's POST.
@@ -1162,7 +1170,7 @@ impl Ask<'_> {
         loop {
             secure |= self.url.scheme() == "https";
             let rules = self.client.rules.as_ref();
-            let mut headers = dress(rules, &self.url, &self.own, self.jar, secure);
+            let (mut headers, kept_back) = dress(rules, &self.url, &self.own, self.jar, secure);
             if let Some(site) = request_agent(self.site_agent, &self.url)
                 && !headers.contains_key(header::USER_AGENT)
             {
@@ -1188,6 +1196,9 @@ impl Ask<'_> {
             }
             let asked = req.url().clone();
             let resp = http.execute(req).await?;
+            if let Some(rules) = rules {
+                rules.answered(resp.status(), kept_back);
+            }
             let Some(next) = self.client.left(&resp) else {
                 return Ok(resp);
             };
@@ -2155,7 +2166,7 @@ impl Download {
     pub fn start_with(req: Request, opts: Options, kept: Option<KeptAnswer>) -> Download {
         Download::spawn(req.url.clone(), move |shared, cancel| {
             let sh = shared.clone();
-            let rules = opts.rule_headers.clone();
+            let (opts, rules) = opts.for_a_job();
             let body = async move {
                 after_clearing(req.dest.folder(), &cancel).await?;
                 after_settling(&req.dest, &cancel).await?;
@@ -2191,7 +2202,7 @@ impl Download {
             saved.url.clone(),
             on_disk,
             move |shared, cancel| {
-                let rules = opts.rule_headers.clone();
+                let (opts, rules) = opts.for_a_job();
                 run(
                     run_resume(saved, state_file, headers, opts, shared.clone(), cancel),
                     rules,
@@ -2219,7 +2230,7 @@ impl Download {
     ) -> Download {
         Download::spawn_showing(req.url.clone(), shown, move |shared, cancel| {
             let sh = shared.clone();
-            let rules = opts.rule_headers.clone();
+            let (opts, rules) = opts.for_a_job();
             let body = async move {
                 after_clearing(req.dest.folder(), &cancel).await?;
                 after_settling(&req.dest, &cancel).await?;
@@ -2274,7 +2285,7 @@ impl Download {
     ) -> Download {
         Download::spawn(req.url.clone(), move |shared, cancel| {
             let sh = shared.clone();
-            let rules = opts.rule_headers.clone();
+            let (opts, rules) = opts.for_a_job();
             let body = async move {
                 after_clearing(req.dest.folder(), &cancel).await?;
                 after_settling(&req.dest, &cancel).await?;
@@ -3807,6 +3818,11 @@ async fn run_fresh(
     // Whichever connection it came through, the browser-like one too (#954); the look's answer,
     // kept, was told as it came.
     shared.seen.get_or_init(Default::default).answered(&head);
+    if let Some(rules) = &opts.rule_headers
+        && head.status.is_success()
+    {
+        rules.let_through();
+    }
     // The browser-like connection (#668) downloads on as many connections as any download: the
     // first part asked of it tells whether the site takes ranges on it (`wait_for_ranges`,
     // `request`), else it goes on with this one connection, as a browser downloads.
@@ -6125,6 +6141,7 @@ async fn get(
     let (mut url, mut headers) = (url, headers);
     // #2591: a 401 is a refusal the other IP family may not get only when no login was sent.
     let with_login = dress(client.rules.as_ref(), &url, &headers, None, false)
+        .0
         .contains_key(header::AUTHORIZATION)
         || !url.username().is_empty()
         || url.password().is_some();

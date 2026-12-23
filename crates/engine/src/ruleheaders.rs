@@ -37,7 +37,8 @@ pub struct RuleHeaders {
     chosen: Vec<HeaderName>,
     /// The download's address was itself named over HTTPS ([`RuleHeaders::after_https`]).
     secure: bool,
-    /// Whether the last request went without something the rules have ([`for_connection`]).
+    /// A request of this job was refused (401 or 403) that went without something the rules
+    /// have ([`RuleHeaders::answered`]).
     kept_back: Arc<AtomicBool>,
 }
 
@@ -68,10 +69,33 @@ impl RuleHeaders {
         self
     }
 
-    /// Whether the last request went without something the rules have, for its connection's
-    /// sake: a refusal is then told as that ([`crate::Error::RuleKeptBack`]).
+    /// Whether this job was refused a request that went without something the rules have, for
+    /// its connection's sake: the refusal is then told as that ([`crate::Error::RuleKeptBack`]).
     pub fn kept_back(&self) -> bool {
         self.kept_back.load(Ordering::Relaxed)
+    }
+
+    /// The same rules for a job of its own: another's refusals don't count for it.
+    pub(crate) fn for_a_job(&self) -> RuleHeaders {
+        RuleHeaders {
+            kept_back: Default::default(),
+            ..self.clone()
+        }
+    }
+
+    /// A request got `status`; `kept_back`: it went without something the rules have. A refusal
+    /// is remembered for the job. Its later requests don't take that back: a refused download is
+    /// asked for again in other ways, and one that fails before it gets there says nothing about
+    /// the refusal, which stays the error told.
+    pub(crate) fn answered(&self, status: reqwest::StatusCode, kept_back: bool) {
+        if kept_back && matches!(status.as_u16(), 401 | 403) {
+            self.kept_back.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The download was let through: a refusal after this has its own reason.
+    pub(crate) fn let_through(&self) {
+        self.kept_back.store(false, Ordering::Relaxed);
     }
 
     /// The user chose this download's own `name`: no rule's replaces it.
@@ -110,20 +134,21 @@ impl RuleHeaders {
 
 /// A request to `url` about to go with `own` headers: those headers with the rules' for `url`.
 /// The cookies go through the download's jar (`CookieJar::ready`); a rule's Cookie takes the
-/// place of the own one, beside the jar's. `secure`: as in [`split`].
+/// place of the own one, beside the jar's. `secure`: as in [`split`]. Also whether it goes
+/// without something the rules have ([`RuleHeaders::answered`]).
 pub(crate) fn dress(
     rules: Option<&RuleHeaders>,
     url: &Url,
     own: &HeaderMap,
     jar: Option<&CookieJar>,
     secure: bool,
-) -> HeaderMap {
-    let (mut out, ruled) = split(rules, url, own, jar, secure);
+) -> (HeaderMap, bool) {
+    let (mut out, ruled, kept_back) = split(rules, url, own, jar, secure);
     if let Some(jar) = jar {
         jar.ready(url, &mut out, false);
     }
     put(ruled, url, &mut out, jar);
-    out
+    (out, kept_back)
 }
 
 /// What the rules add (`ruled`) to a request to `url`, as it goes on that kind of connection.
@@ -150,26 +175,23 @@ pub fn for_connection(ruled: Ruled, url: &Url, secure: bool) -> (HeaderMap, bool
 
 /// The first half of [`dress`], before the request's cookies are looked at: its own headers,
 /// without a Cookie a rule replaces, and what the rules add ([`put`] puts it on).
-/// `secure`: as in [`for_connection`].
+/// `secure`: as in [`for_connection`]. Also whether anything of the rules' stayed behind.
 pub(crate) fn split(
     rules: Option<&RuleHeaders>,
     url: &Url,
     own: &HeaderMap,
     jar: Option<&CookieJar>,
     secure: bool,
-) -> (HeaderMap, HeaderMap) {
+) -> (HeaderMap, HeaderMap, bool) {
     let mut own = own.clone();
     let ruled = rules.map(|r| r.at(url, &own)).unwrap_or_default();
     let secure =
         secure || rules.is_some_and(|r| r.secure) || jar.is_some_and(CookieJar::went_secure);
     let (ruled, kept_back) = for_connection(ruled, url, secure);
-    if let Some(rules) = rules {
-        rules.kept_back.store(kept_back, Ordering::Relaxed);
-    }
     if ruled.contains_key(header::COOKIE) {
         own.remove(header::COOKIE);
     }
-    (own, ruled)
+    (own, ruled, kept_back)
 }
 
 /// Puts what the rules add (`split`) on a request to `url`. A rule's Cookie goes with the jar's,
@@ -236,12 +258,12 @@ mod tests {
     fn each_address_gets_its_own() {
         let r = rules(ALL);
         let own = map(&[("referer", "https://own.test/"), ("x-own", "1")]);
-        let there = dress(Some(&r), &u("https://ruled.test/f"), &own, None, false);
+        let there = dress(Some(&r), &u("https://ruled.test/f"), &own, None, false).0;
         for (name, value) in ALL {
             assert_eq!(text(&there, name), *value);
         }
         assert_eq!(text(&there, "x-own"), "1");
-        let elsewhere = dress(Some(&r), &u("https://other.test/f"), &own, None, false);
+        let elsewhere = dress(Some(&r), &u("https://other.test/f"), &own, None, false).0;
         assert_eq!(elsewhere, own);
     }
 
@@ -253,12 +275,12 @@ mod tests {
         }
         let url = u("https://ruled.test/f");
         let own = map(&[("authorization", "Bearer own")]);
-        let sent = dress(Some(&r), &url, &own, None, false);
+        let sent = dress(Some(&r), &url, &own, None, false).0;
         assert_eq!(text(&sent, "authorization"), "Bearer own");
         assert_eq!(text(&sent, "user-agent"), "-", "the options hold it");
         assert_eq!(text(&sent, "x-key"), "rule");
         // Its own login stayed with its site: the rule's is this one's.
-        let sent = dress(Some(&r), &url, &HeaderMap::new(), None, false);
+        let sent = dress(Some(&r), &url, &HeaderMap::new(), None, false).0;
         assert_eq!(text(&sent, "authorization"), "Bearer rule");
         assert_eq!(r.agent_at(&url), None);
     }
@@ -268,13 +290,13 @@ mod tests {
         let r = rules(ALL);
         let own = HeaderMap::new();
         let plain = u("http://ruled.test/f");
-        let first = dress(Some(&r), &plain, &own, None, false);
+        let first = dress(Some(&r), &plain, &own, None, false).0;
         assert_eq!(text(&first, "authorization"), "Bearer rule");
         let jar = CookieJar::new();
         jar.note(&u("https://ruled.test/"));
         for sent in [
-            dress(Some(&r), &plain, &own, None, true),
-            dress(Some(&r), &plain, &own, Some(&jar), false),
+            dress(Some(&r), &plain, &own, None, true).0,
+            dress(Some(&r), &plain, &own, Some(&jar), false).0,
         ] {
             assert_eq!(text(&sent, "authorization"), "-");
             assert_eq!(text(&sent, "cookie"), "-");
@@ -307,10 +329,15 @@ mod tests {
                 (choice(chosen), true),
                 (choice(chosen).after_https(true), false),
             ] {
-                let sent = dress(Some(&r), &plain, &HeaderMap::new(), None, secure);
+                let (sent, without) = dress(Some(&r), &plain, &HeaderMap::new(), None, secure);
                 assert_eq!(text(&sent, "cookie"), cookie);
                 assert_eq!(text(&sent, "authorization"), login);
                 assert_eq!(text(&sent, "x-key"), "rule");
+                assert_eq!(without, kept_back);
+                assert!(!r.kept_back(), "only once refused");
+                r.answered(reqwest::StatusCode::OK, without);
+                assert!(!r.kept_back());
+                r.answered(reqwest::StatusCode::FORBIDDEN, without);
                 assert_eq!(r.kept_back(), kept_back);
                 // Its next request over HTTPS carries everything again.
                 let sent = dress(
@@ -319,8 +346,14 @@ mod tests {
                     &HeaderMap::new(),
                     None,
                     secure,
-                );
+                )
+                .0;
                 assert_eq!(text(&sent, "authorization"), "Bearer rule");
+                // That doesn't take the refusal's reason back, nor does it pass to another job.
+                r.answered(reqwest::StatusCode::FORBIDDEN, false);
+                assert_eq!(r.kept_back(), kept_back);
+                assert!(!r.for_a_job().kept_back());
+                r.let_through();
                 assert!(!r.kept_back());
             }
         }
@@ -342,7 +375,8 @@ mod tests {
             &map(&[("cookie", "own=1")]),
             Some(&jar),
             false,
-        );
+        )
+        .0;
         assert_eq!(text(&sent, "cookie"), "k=rule; sid=new");
         assert_eq!(jar.header_for(&url).unwrap(), "sid=new");
     }
