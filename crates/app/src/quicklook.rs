@@ -126,8 +126,17 @@ pub enum Act {
 
 /// What a press does. `open`: the panel is open, or about to be.
 pub fn act(press: Press, picked: &Picked, open: bool) -> Act {
-    let _ = (press, picked, open);
-    Act::Nothing
+    if !press.plain || press.repeat || press.taken {
+        return Act::Nothing;
+    }
+    match (press.key, picked) {
+        (Key::Esc, _) if open => Act::Close,
+        (Key::Esc, _) => Act::Nothing,
+        (Key::Space, _) if !press.list || press.typing => Act::Nothing,
+        (Key::Space, _) if open => Act::Close,
+        (Key::Space, Picked::Finished(file)) => Act::Open(file.clone()),
+        (Key::Space, _) => Act::Nothing,
+    }
 }
 
 /// Why the disk was asked.
@@ -201,7 +210,99 @@ impl QuickLook {
 
     /// One frame of the list: what its keys asked for, and what is selected now.
     pub fn step(&mut self, ctx: &egui::Context, act: Act, picked: &Picked) {
-        let _ = (ctx, act, picked);
+        self.tend();
+        match act {
+            Act::Nothing => {}
+            Act::Open(file) => self.ask(ctx, file, Why::Open),
+            Act::Close => return self.close(),
+        }
+        self.follow(ctx, picked);
+        self.take_answer(ctx);
+        if self.shown.is_some() {
+            if self.ask.is_none() && self.seen.elapsed() >= LOOK_AGAIN {
+                let file = self.shown.clone().unwrap_or_default();
+                self.ask(ctx, file, Why::Watch);
+            }
+            ctx.request_repaint_after(LOOK_AGAIN);
+        }
+    }
+
+    fn ask(&mut self, ctx: &egui::Context, file: PathBuf, why: Why) {
+        self.ask = Some(Ask {
+            answer: (self.look)(ctx, &file),
+            file,
+            why,
+            since: Instant::now(),
+        });
+    }
+
+    /// The panel, open or about to be, goes with the selection.
+    fn follow(&mut self, ctx: &egui::Context, picked: &Picked) {
+        let asked = self
+            .ask
+            .as_ref()
+            .filter(|a| a.why != Why::Watch)
+            .map(|a| &a.file);
+        if asked.is_none() && self.shown.is_none() {
+            return;
+        }
+        let Picked::Finished(file) = picked else {
+            return self.close();
+        };
+        if asked == Some(file) {
+            return;
+        }
+        if self.shown.as_ref() == Some(file) {
+            // Back on the row on show before the other one's answer came.
+            if asked.is_some() {
+                self.ask = None;
+            }
+        } else if self.shown.is_some() {
+            self.ask(ctx, file.clone(), Why::Follow);
+        } else {
+            // Space was pressed on another row.
+            self.ask = None;
+        }
+    }
+
+    /// What the disk said, if it has, or that it took too long.
+    fn take_answer(&mut self, ctx: &egui::Context) {
+        let Some(ask) = &self.ask else {
+            return;
+        };
+        let there = match ask.answer.try_recv() {
+            Ok(presence) => matches!(presence, Presence::Found { dir: false, .. }),
+            Err(TryRecvError::Disconnected) => false,
+            Err(TryRecvError::Empty) => {
+                let within = match ask.why {
+                    Why::Open => OPEN_WITHIN,
+                    Why::Follow => FOLLOW_WITHIN,
+                    // A drive gone to sleep wakes for this: what is on show stays meanwhile.
+                    Why::Watch => return,
+                };
+                let left = within.saturating_sub(ask.since.elapsed());
+                if left.is_zero() {
+                    self.close();
+                } else {
+                    ctx.request_repaint_after(left);
+                }
+                return;
+            }
+        };
+        let Some(Ask { file, why, .. }) = self.ask.take() else {
+            return;
+        };
+        if !there {
+            return self.close();
+        }
+        self.seen = Instant::now();
+        if why != Why::Watch {
+            if self.panel.show(ctx, &file) {
+                self.shown = Some(file);
+            } else {
+                self.close();
+            }
+        }
     }
 }
 
@@ -338,7 +439,7 @@ pub mod tests {
         assert_eq!(Picked::of(&[]), Picked::Nothing);
         assert_eq!(Picked::of(&[&done]), finished("a.pdf"));
         assert_eq!(Picked::of(&[&done, &done]), Picked::Several);
-        for status in [Status::Downloading, Status::Paused, Status::Error] {
+        for status in [Status::Downloading, Status::Stopped, Status::Error] {
             assert_eq!(Picked::of(&[&item(status)]), Picked::Unfinished);
         }
         let mut moved = item(Status::Complete);

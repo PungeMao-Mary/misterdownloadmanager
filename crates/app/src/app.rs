@@ -27967,7 +27967,7 @@ mod quick_look_tests {
                         std::fs::write(&it.dest, b"text").unwrap();
                         it.status = Status::Complete;
                     } else {
-                        it.status = Status::Paused;
+                        it.status = Status::Stopped;
                     }
                     it
                 })

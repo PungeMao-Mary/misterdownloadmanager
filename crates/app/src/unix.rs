@@ -11063,44 +11063,52 @@ pub mod quick_look {
             /// A key or click the panel has no use for.
             #[unsafe(method(previewPanel:handleEvent:))]
             fn unused(&self, panel: Option<&QLPreviewPanel>, event: Option<&NSEvent>) -> bool {
-                let (Some(panel), Some(event)) = (panel, event) else {
-                    return false;
-                };
-                let down = event.r#type() == NSEventType::KeyDown;
-                if !down && event.r#type() != NSEventType::KeyUp {
-                    return false;
-                }
-                let held = NSEventModifierFlags::Command
-                    | NSEventModifierFlags::Option
-                    | NSEventModifierFlags::Control
-                    | NSEventModifierFlags::Shift;
-                if event.modifierFlags().intersects(held) {
-                    return false;
-                }
-                match event.keyCode() {
-                    // The panel closes on these by itself; should a macOS leave them to its
-                    // delegate, they do the same.
-                    SPACE | ESCAPE if down && !event.isARepeat() => {
-                        panel.orderOut(None);
-                        true
-                    }
-                    key if MOVES.contains(&key) => {
-                        let app = NSApplication::sharedApplication(self.mtm());
-                        let Some(view) = app.mainWindow().and_then(|w| w.contentView()) else {
-                            return false;
-                        };
-                        if down {
-                            view.keyDown(event);
-                        } else {
-                            view.keyUp(event);
-                        }
-                        true
-                    }
-                    _ => false,
-                }
+                self.take_unused(panel, event)
             }
         }
     );
+
+    impl Controller {
+        /// A key the panel left over: Space and Esc close it, the keys that move the list's
+        /// selection go on to the list. True: used.
+        fn take_unused(&self, panel: Option<&QLPreviewPanel>, event: Option<&NSEvent>) -> bool {
+            let (Some(panel), Some(event)) = (panel, event) else {
+                return false;
+            };
+            let down = event.r#type() == NSEventType::KeyDown;
+            if !down && event.r#type() != NSEventType::KeyUp {
+                return false;
+            }
+            let held = NSEventModifierFlags::Command
+                | NSEventModifierFlags::Option
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Shift;
+            if event.modifierFlags().intersects(held) {
+                return false;
+            }
+            match event.keyCode() {
+                // The panel closes on these by itself; should a macOS leave them to its
+                // delegate, they do the same.
+                SPACE | ESCAPE if down && !event.isARepeat() => {
+                    panel.orderOut(None);
+                    true
+                }
+                key if MOVES.contains(&key) => {
+                    let app = NSApplication::sharedApplication(self.mtm());
+                    let Some(view) = app.mainWindow().and_then(|w| w.contentView()) else {
+                        return false;
+                    };
+                    if down {
+                        view.keyDown(event);
+                    } else {
+                        view.keyUp(event);
+                    }
+                    true
+                }
+                _ => false,
+            }
+        }
+    }
 
     thread_local! {
         /// Made at the first Space and kept: neither the window nor the panel keeps it.
