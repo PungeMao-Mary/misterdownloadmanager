@@ -1,5 +1,9 @@
 # Mister Download Manager
 
+> **Fork Notice (2026-12-23):** This repository is a modified fork of [anefzaoui/misterdownloadmanager](https://github.com/anefzaoui/misterdownloadmanager) (base `0.6.1`, commit `ea7841b`), licensed under the **GNU GPL-3.0** (see [`LICENSE`](LICENSE)). Changes on the [`fix/safari-and-sniffing`](https://github.com/PungeMao-Mary/misterdownloadmanager/tree/fix/safari-and-sniffing) branch include Safari extension encoding/header fixes, an IDM-style sniffed media menu fallback, HTTP `403` cross-site `Referer` retry, and passive `#EXTM3U` playlist capture. See [`UPDATE.md`](UPDATE.md) for the full patch summary and upstream sync instructions.
+>
+> **修改说明（2026-12-23）：** 本仓库基于 [anefzaoui/misterdownloadmanager](https://github.com/anefzaoui/misterdownloadmanager) `0.6.1`（`ea7841b`）修改，遵循 GNU GPL-3.0 协议开源。改动位于 `fix/safari-and-sniffing` 分支，详见 [`UPDATE.md`](UPDATE.md)。
+
 <p align="center">
   <img src="docs/images/logo.png" alt="Mister Download Manager's logo" width="160">
 </p>
