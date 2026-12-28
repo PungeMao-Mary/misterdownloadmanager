@@ -1485,6 +1485,7 @@ pub struct Net {
     /// Protocol encryption (#2654).
     pub encryption: mdm_torrent::Encryption,
     pub proxy: bool,
+    pub direct_route: bool,
     pub blocklist: String,
     pub stop_idle: bool,
     /// The public tracker list (#1776): on, and its address (the default list's when none is
@@ -1512,6 +1513,7 @@ impl Net {
             lsd: s.torrent_lsd,
             encryption: s.torrent_encryption,
             proxy: s.torrent_proxy,
+            direct_route: s.torrent_direct_route,
             blocklist: s.torrent_blocklist.clone(),
             stop_idle: s.torrent_stop_idle,
             public_trackers: s.torrent_public_trackers,
@@ -1532,6 +1534,7 @@ impl Net {
         s.torrent_lsd = self.lsd;
         s.torrent_encryption = self.encryption;
         s.torrent_proxy = self.proxy;
+        s.torrent_direct_route = self.direct_route;
         s.torrent_blocklist = self.blocklist.trim().to_owned();
         s.torrent_stop_idle = self.stop_idle;
         s.torrent_public_trackers = self.public_trackers;
@@ -1602,7 +1605,7 @@ fn tab_title(i: usize) -> &'static str {
 /// OK and Cancel row under it. A page's controls are placed from `PAGE` (English, from the
 /// window's origin), within x 14..456 and y 16..(`PANE_H` − 36) of it.
 const WIDTH: f32 = 490.0;
-const PANE_H: f32 = 252.0;
+const PANE_H: f32 = 270.0;
 const PAGE: egui::Vec2 = egui::vec2(8.0, 24.0);
 /// Where a page's captions stop (English, from `PAGE`): 13 px inside the pane's right edge.
 const PAGE_RIGHT: f32 = 458.0;
@@ -2357,6 +2360,40 @@ impl TorrentSettings {
             "Stop the torrent engine when no torrent is running",
             true,
             until,
+        );
+        let can_direct = !n.proxy;
+        let mut off_direct = false;
+        let direct = winui::checkbox_until(
+            ui,
+            pos2(o.x + 14.0, o.y + fw + 158.0),
+            if can_direct {
+                &mut n.direct_route
+            } else {
+                &mut off_direct
+            },
+            // i18n: Torrent settings: route BitTorrent traffic directly over the physical interface, bypassing VPN/TUN proxies
+            "Route torrents directly (bypass VPN/TUN)",
+            can_direct,
+            until,
+        );
+        winui::why_disabled(
+            direct,
+            !can_direct,
+            // i18n: why "Route torrents directly" is greyed in Torrent settings
+            "Off while Use the proxy is turned on",
+        );
+        winui::fit(
+            ui,
+            &p,
+            o.x + 32.0,
+            o.y + fw + 186.0,
+            // i18n: Torrent settings, under "Route torrents directly (bypass VPN/TUN)"
+            crate::i18n::t(
+                "Uses the physical interface and its DNS; HTTP/HTTPS downloads keep the system route.",
+            ),
+            winui::MUTED(),
+            o.x + PAGE_RIGHT,
+            ("torrent-settings", 14),
         );
     }
 
@@ -4095,6 +4132,7 @@ mod tests {
                     lsd: _,
                     encryption: _,
                     proxy: _,
+                    direct_route: _,
                     blocklist: _,
                     stop_idle: _,
                     public_trackers: _,
@@ -4248,6 +4286,12 @@ mod tests {
                 "net.stop_idle",
                 CheckBox,
                 "Stop the torrent engine when no torrent is running",
+                TAB_CONNECTION,
+            ),
+            (
+                "net.direct_route",
+                CheckBox,
+                "Route torrents directly (bypass VPN/TUN)",
                 TAB_CONNECTION,
             ),
             ("net.dht", CheckBox, "Find peers through the DHT", TAB_PEERS),

@@ -842,9 +842,12 @@ impl PublicTrackers {
         };
         let this = self.clone();
         rt.spawn(async move {
-            let fetched =
-                mdm_torrent::public_trackers::download(&url, &dir, crate::settings::own_net())
-                    .await;
+            let fetched = mdm_torrent::public_trackers::download_list(
+                &url,
+                &dir,
+                crate::settings::own_net(),
+            )
+            .await;
             match fetched {
                 Ok(body) => {
                     this.with(|c, dir| match c.fetched(&url, &body, unix_now()) {
@@ -1662,7 +1665,7 @@ impl Host {
         // i18n: an error: the app has no folder for its torrent data
         state_dir().ok_or(crate::i18n::t("no data folder for torrents"))?;
         // Held to the adapter as it is now, not as it was when the settings were last read.
-        let bind = route_bind(&crate::settings::own_route())?;
+        let own = crate::settings::own_route();
         let mut cfg = self.wanted.lock().unwrap().clone().ok_or_else(|| {
             // i18n: an error: Torrent settings ask for the proxy, and Options → Proxy / Socks has no SOCKS5 one
             crate::i18n::t(
@@ -1670,7 +1673,24 @@ impl Host {
             )
             .to_owned()
         })?;
-        cfg.bind = bind;
+        if cfg.proxy.is_none() && own.is_any() && cfg.direct_route.is_some() {
+            // Re-detect the active physical interface and its real DNS at session start.
+            if let Some(r) = mdm_engine::net::direct_route() {
+                let dns = match &r {
+                    mdm_engine::Route::Bound(b) => mdm_engine::net::direct_dns_servers(&b.name),
+                    _ => Vec::new(),
+                };
+                cfg.bind = route_bind(&r)?;
+                cfg.direct_route = Some(r);
+                cfg.direct_dns = dns;
+            }
+        } else {
+            cfg.bind = route_bind(&own)?;
+            if !own.is_any() || cfg.proxy.is_some() {
+                cfg.direct_route = None;
+                cfg.direct_dns.clear();
+            }
+        }
         let t = Torrents::start(cfg.clone()).await.map_err(|e| {
             crate::i18n::fmt(
                 // i18n: an error, with the reason

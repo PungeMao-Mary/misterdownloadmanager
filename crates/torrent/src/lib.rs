@@ -683,6 +683,11 @@ pub struct Config {
     /// session to the adapter. UPnP and local peer discovery are off then: they speak to the
     /// local network, not through the adapter.
     pub bind: Option<Bind>,
+    /// Dedicated BT-only direct route (bypasses VPN/TUN interfaces like Shadowrocket `utun*`)
+    /// without affecting MDM's HTTP/HTTPS/video downloads.
+    pub direct_route: Option<mdm_engine::Route>,
+    /// Real DNS servers for `direct_route` (TCP:53, never falling back to fake-IP system DNS).
+    pub direct_dns: Vec<SocketAddr>,
     /// Protocol encryption for peer connections, TCP and uTP, both ways (#2654):
     /// [`Torrents::set_encryption`] changes it while the session runs.
     pub encryption: Encryption,
@@ -810,6 +815,8 @@ impl Config {
             dht_bootstrap: None,
             local_udp_trackers: false,
             bind: None,
+            direct_route: None,
+            direct_dns: Vec::new(),
             // Encrypted when the peer can, plain otherwise, as other clients do by default.
             encryption: Encryption::Prefer,
             local_web_seeds: false,
@@ -898,6 +905,10 @@ pub struct Torrents {
     /// Serializes lifecycle operations per info hash so background releases and user actions
     /// cannot race on `<hash>.bitv`.
     ops: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Direct DNS resolver bound to the BT-only physical interface (when enabled).
+    direct_resolver: Option<Arc<mdm_engine::dns::DirectResolver>>,
+    /// Whether the direct route accepts IPv4 only.
+    direct_v4_only: bool,
     /// Each torrent's file priorities ([`Torrents::set_priorities`]) by info hash (lowercase):
     /// every add of it (a start, a re-add, an attach) hands them to the engine, so they hold
     /// from its first piece.
@@ -1012,6 +1023,77 @@ fn bootstrap_nodes(cfg: &Config) -> Vec<String> {
     cfg.dht_bootstrap
         .clone()
         .unwrap_or_else(|| DHT_BOOTSTRAP.iter().map(|a| (*a).to_owned()).collect())
+}
+
+/// Resolve DHT bootstrap hostnames through the BT-only direct DNS resolver so they never
+/// receive fake-IPs (e.g. `198.18.x.x`) from a system TUN proxy.
+async fn resolve_bootstrap_nodes(
+    nodes: Vec<String>,
+    resolver: Option<&mdm_engine::dns::DirectResolver>,
+    v4_only: bool,
+) -> Vec<String> {
+    let Some(resolver) = resolver else {
+        return nodes;
+    };
+    let mut out = Vec::new();
+    for node in &nodes {
+        let Some((host, port)) = node.rsplit_once(':') else {
+            out.push(node.clone());
+            continue;
+        };
+        let host_clean = host.trim_matches(['[', ']']);
+        if host_clean.parse::<IpAddr>().is_ok() {
+            out.push(node.clone());
+            continue;
+        }
+        if let Ok(ips) = resolver.lookup(host_clean).await {
+            if let Some(ip) = ips
+                .into_iter()
+                .find(|ip| trackers::public(*ip) && (!v4_only || ip.is_ipv4()))
+            {
+                let formatted = match ip {
+                    IpAddr::V4(v4) => format!("{v4}:{port}"),
+                    IpAddr::V6(v6) => format!("[{v6}]:{port}"),
+                };
+                out.push(formatted);
+            }
+        }
+    }
+    if out.is_empty() { nodes } else { out }
+}
+
+/// Resolve unique `udp://` tracker domains concurrently through the BT-only direct DNS resolver.
+async fn resolve_udp_hosts(
+    urls: Vec<String>,
+    resolver: &Arc<mdm_engine::dns::DirectResolver>,
+    v4_only: bool,
+) -> std::collections::HashMap<String, IpAddr> {
+    let hosts = trackers::udp_tracker_hosts(urls);
+    let mut out = std::collections::HashMap::new();
+    if hosts.is_empty() {
+        return out;
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for host in hosts {
+        let resolver = Arc::clone(resolver);
+        set.spawn(async move {
+            let ip = tokio::time::timeout(Duration::from_secs(3), resolver.lookup(&host))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|ips| {
+                    ips.into_iter()
+                        .find(|ip| trackers::public(*ip) && (!v4_only || ip.is_ipv4()))
+                });
+            (host, ip)
+        });
+    }
+    while let Some(Ok((host, ip))) = set.join_next().await {
+        if let Some(ip) = ip {
+            out.insert(host, ip);
+        }
+    }
+    out
 }
 
 /// The file in the state folder that keeps the port picked when Torrent settings name none
@@ -1259,16 +1341,6 @@ impl Torrents {
         };
         // Offline only without one named: a test's DHT on loopback is still on.
         let dht_on = cfg.dht && !proxied && (!cfg.offline || cfg.dht_bootstrap.is_some());
-        let dht = || {
-            dht_on.then(|| librqbit::DhtSessionConfig {
-                bootstrap_addrs: Some(bootstrap_nodes(&cfg)),
-                persistence: Some(librqbit::dht::DhtPersistenceConfig {
-                    dump_interval: None,
-                    config_filename: Some(cfg.state_dir.join("dht.json")),
-                }),
-                ..Default::default()
-            })
-        };
         let listening = listener(&cfg, 0).is_some();
         // No port in Torrent settings: the one the last session listened on, when there was one.
         let saved = if listening && cfg.port.is_none() {
@@ -1285,10 +1357,55 @@ impl Torrents {
         let banned = Arc::new(std::sync::RwLock::new(
             cfg.banned.iter().copied().collect::<HashSet<IpAddr>>(),
         ));
-        let guard = tracker_http::Guard::new(cfg.proxy.as_deref(), cfg.direct);
+        let direct_route = if !proxied {
+            cfg.direct_route
+                .clone()
+                .filter(|r| !r.is_any())
+        } else {
+            None
+        };
+        let direct_resolver = match direct_route.as_ref() {
+            Some(r) if !cfg.direct_dns.is_empty() => {
+                match mdm_engine::dns::DirectResolver::new(r, &cfg.direct_dns).await {
+                    Ok(res) => Some(Arc::new(res)),
+                    Err(e) => {
+                        tracing::warn!("torrents: could not build direct DNS resolver: {e}");
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        let guard = tracker_http::Guard::new_with_route(
+            cfg.proxy.as_deref(),
+            cfg.direct,
+            direct_route.clone().unwrap_or_default(),
+            direct_resolver.clone(),
+        );
+        let bootstrap = resolve_bootstrap_nodes(
+            bootstrap_nodes(&cfg),
+            direct_resolver.as_deref(),
+            v4_only,
+        )
+        .await;
+        if let Some(ref r) = direct_route {
+            tracing::info!(
+                "torrents: direct route active on {:?}, dns={:?}, bootstrap={:?}",
+                r.label(),
+                cfg.direct_dns,
+                bootstrap
+            );
+        }
         // `require_utp`: uTP's bind failing fails the start, so another port is tried (#1589).
         let opts = |port: u16, require_utp: bool| SessionOptions {
-            dht: dht(),
+            dht: dht_on.then(|| librqbit::DhtSessionConfig {
+                bootstrap_addrs: Some(bootstrap.clone()),
+                persistence: Some(librqbit::dht::DhtPersistenceConfig {
+                    dump_interval: None,
+                    config_filename: Some(cfg.state_dir.join("dht.json")),
+                }),
+                ..Default::default()
+            }),
             listen: listener(&cfg, port).map(|l| ListenerOptions { require_utp, ..l }),
             connect: cfg.proxy.clone().map(|proxy| ConnectionOptions {
                 proxy_url: Some(proxy),
@@ -1492,6 +1609,8 @@ impl Torrents {
             priorities: Default::default(),
             banned,
             named: Default::default(),
+            direct_resolver,
+            direct_v4_only: v4_only,
         })
     }
 
@@ -1527,7 +1646,16 @@ impl Torrents {
         let add = match src {
             // Only the trackers MDM may contact (#40, `trackers`).
             Source::Magnet(m) => {
-                let m = trackers::filter_magnet(m, self.proxied);
+                let mut m = trackers::filter_magnet(m, self.proxied);
+                if let Some(resolver) = &self.direct_resolver {
+                    let ips = resolve_udp_hosts(
+                        trackers::in_magnet(&m),
+                        resolver,
+                        self.direct_v4_only,
+                    )
+                    .await;
+                    m = trackers::rewrite_magnet_udp_ips(&m, &ips);
+                }
                 if let Some(l) = lookup {
                     l.trackers
                         .store(trackers::in_magnet(&m).len(), Ordering::Relaxed);
@@ -1537,9 +1665,20 @@ impl Torrents {
             Source::File(b) => {
                 // Read here before librqbit reads it (`check_pieces`).
                 check_bytes(b)?;
-                AddTorrent::from_bytes(
-                    trackers::filter_torrent(b, self.proxied).ok_or(TorrentError::NotATorrent)?,
-                )
+                let mut filtered =
+                    trackers::filter_torrent(b, self.proxied).ok_or(TorrentError::NotATorrent)?;
+                if let Some(resolver) = &self.direct_resolver {
+                    let ips = resolve_udp_hosts(
+                        trackers::listed(&filtered),
+                        resolver,
+                        self.direct_v4_only,
+                    )
+                    .await;
+                    if let Some(rewritten) = trackers::rewrite_torrent_udp_ips(&filtered, &ips) {
+                        filtered = rewritten;
+                    }
+                }
+                AddTorrent::from_bytes(filtered)
             }
         };
         if let Some(l) = lookup {
@@ -1630,8 +1769,19 @@ impl Torrents {
     ) -> Result<String, TorrentError> {
         let wanted = torrent_hash(torrent)?;
         // One whose trackers can't be read to be checked isn't started.
-        let torrent =
+        let mut torrent =
             trackers::filter_torrent(torrent, self.proxied).ok_or(TorrentError::NotATorrent)?;
+        if let Some(resolver) = &self.direct_resolver {
+            let ips = resolve_udp_hosts(
+                trackers::listed(&torrent),
+                resolver,
+                self.direct_v4_only,
+            )
+            .await;
+            if let Some(rewritten) = trackers::rewrite_torrent_udp_ips(&torrent, &ips) {
+                torrent = rewritten;
+            }
+        }
         let peers = self.first_peers(&wanted, peers);
         let opts = AddTorrentOptions {
             paused,

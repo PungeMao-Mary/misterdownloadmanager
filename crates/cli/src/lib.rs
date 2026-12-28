@@ -1042,6 +1042,7 @@ pub struct TorrentNet {
     pub listen: bool,
     pub utp: bool,
     pub encryption: mdm_torrent::Encryption,
+    pub direct_route: bool,
 }
 
 impl Default for TorrentNet {
@@ -1053,6 +1054,7 @@ impl Default for TorrentNet {
             listen: true,
             utp: true,
             encryption: mdm_torrent::Encryption::Prefer,
+            direct_route: false,
         }
     }
 }
@@ -2830,9 +2832,34 @@ fn session_config(c: &Conn, dir: std::path::PathBuf) -> anyhow::Result<mdm_torre
             "Torrent settings say to use the proxy, and Options → Proxy / Socks has no SOCKS5 proxy: set one, or turn Use the proxy off"
         ),
     };
-    let bind = mdm_torrent::Bind::for_route(&c.route)
-        .map_err(|adapter| anyhow::anyhow!("the network adapter {adapter} is not connected"))?;
     let n = &c.torrent_net;
+    let direct_split = if n.direct_route && proxy.is_none() && c.route.is_any() {
+        mdm_engine::net::direct_route().map(|r| {
+            let dns = match &r {
+                mdm_engine::Route::Bound(b) => mdm_engine::net::direct_dns_servers(&b.name),
+                _ => Vec::new(),
+            };
+            (r, dns)
+        })
+    } else {
+        None
+    };
+    let (bind, direct_route, direct_dns) = match direct_split {
+        Some((r, dns)) => (
+            mdm_torrent::Bind::for_route(&r).map_err(|adapter| {
+                anyhow::anyhow!("the network adapter {adapter} is not connected")
+            })?,
+            Some(r),
+            dns,
+        ),
+        None => (
+            mdm_torrent::Bind::for_route(&c.route).map_err(|adapter| {
+                anyhow::anyhow!("the network adapter {adapter} is not connected")
+            })?,
+            None,
+            Vec::new(),
+        ),
+    };
     Ok(mdm_torrent::Config {
         // Its own folder, nothing of the person's is there: the engine may open what it makes.
         require_authorization: false,
@@ -2840,6 +2867,8 @@ fn session_config(c: &Conn, dir: std::path::PathBuf) -> anyhow::Result<mdm_torre
         // "No proxy/socks" (or `--proxy none`): the HTTP trackers too, directly (#2730).
         direct: c.proxy == Proxy::Direct,
         bind,
+        direct_route,
+        direct_dns,
         dht: n.dht,
         lsd: n.lsd,
         upnp: n.upnp,
@@ -2863,7 +2892,7 @@ async fn with_public_list(torrent: &[u8]) -> Vec<u8> {
             .map_or(0, |d| d.as_secs())
     };
     let cache = mdm_torrent::public_trackers::refresh_file(&p.dir, &p.url, now, || {
-        mdm_torrent::public_trackers::download(&p.url, &p.dir, own_net())
+        mdm_torrent::public_trackers::download_list(&p.url, &p.dir, own_net())
     })
     .await;
     let (out, said) = public_list_added(torrent, cache.trackers(&p.url));
@@ -3262,6 +3291,7 @@ mod tests {
             listen: false,
             utp: false,
             encryption: mdm_torrent::Encryption::Require,
+            direct_route: false,
         };
         let net = Net {
             torrent_net: off,

@@ -19,6 +19,107 @@ use crate::trackers;
 pub const DEFAULT_LIST: &str =
     "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt";
 
+/// Mirror fallbacks tried in order when [`DEFAULT_LIST`] fails (e.g. GitHub raw unreachable).
+/// Matches mainstream clients (qBittorrent / Motrix / aria2) using ngosang + XIU2 mirrors.
+pub const DEFAULT_FALLBACKS: &[&str] = &[
+    "https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_best.txt",
+    "https://cf.trackerslist.com/best.txt",
+    "https://trackerslist.com/best.txt",
+    "https://cdn.jsdelivr.net/gh/XIU2/TrackersListCollection@master/best.txt",
+];
+
+/// Split a user-configured list field into individual HTTP(S) URLs (supports single URL or
+/// multiple URLs separated by newlines, commas, or semicolons, matching qBittorrent / Motrix).
+pub fn split_sources(spec: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in spec.split(['\n', '\r', ',', ';']) {
+        let u = part.trim();
+        if u.is_empty() {
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing == u) {
+            out.push(u.to_owned());
+        }
+    }
+    if out.is_empty() {
+        out.push(DEFAULT_LIST.to_owned());
+    }
+    out
+}
+
+/// Candidate URLs to try for a single configured source: [`DEFAULT_LIST`] adds
+/// [`DEFAULT_FALLBACKS`]; a custom URL tries only itself.
+pub fn candidate_urls(url: &str) -> Vec<String> {
+    let u = url.trim();
+    if u == DEFAULT_LIST {
+        std::iter::once(u)
+            .chain(DEFAULT_FALLBACKS.iter().copied())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        vec![u.to_owned()]
+    }
+}
+
+/// Fetch one or more tracker list sources (with mirror fallback for [`DEFAULT_LIST`]), merging
+/// all valid trackers into a single newline-separated body. Fails only when no source yielded a
+/// single allowed tracker.
+pub async fn download_list(
+    spec: &str,
+    dir: &Path,
+    opts: mdm_engine::Options,
+) -> Result<Vec<u8>, String> {
+    let sources = split_sources(spec);
+    let mut merged: Vec<String> = Vec::new();
+    let mut last_err = String::new();
+    for source in sources {
+        let mut got_source = false;
+        for candidate in candidate_urls(&source) {
+            match download(&candidate, dir, opts.clone()).await {
+                Ok(body) => {
+                    let parsed = parse(&body);
+                    if !parsed.is_empty() {
+                        for t in parsed {
+                            if !merged.iter().any(|e| e == &t) {
+                                merged.push(t);
+                                if merged.len() == MAX_TRACKERS {
+                                    break;
+                                }
+                            }
+                        }
+                        got_source = true;
+                        tracing::info!(
+                            "public trackers: fetched {} from {candidate} (for {source})",
+                            merged.len()
+                        );
+                        break;
+                    }
+                    last_err = format!("{candidate}: no allowed trackers");
+                }
+                Err(e) => {
+                    tracing::debug!("public trackers: mirror {candidate} failed: {e}");
+                    last_err = e;
+                }
+            }
+        }
+        if !got_source {
+            tracing::warn!("public trackers: no mirror answered for {source}: {last_err}");
+        }
+        if merged.len() == MAX_TRACKERS {
+            break;
+        }
+    }
+    if merged.is_empty() {
+        Err(if last_err.is_empty() {
+            "no tracker list answered".to_owned()
+        } else {
+            last_err
+        })
+    } else {
+        Ok(merged.join("\n").into_bytes())
+    }
+}
+
 /// The most a list may weigh: a list of trackers is a few kilobytes; more isn't one.
 pub const MAX_LIST_BYTES: u64 = 256 * 1024;
 
@@ -352,6 +453,22 @@ mod tests {
             .map(|i| format!("udp://t{i}.example.org:1337/announce\n"))
             .collect();
         assert_eq!(parse(many.as_bytes()).len(), MAX_TRACKERS);
+    }
+
+    #[test]
+    fn default_list_has_mirrors_and_multi_source_splits() {
+        let cands = candidate_urls(DEFAULT_LIST);
+        assert_eq!(cands[0], DEFAULT_LIST);
+        assert!(cands.len() >= 4);
+        assert_eq!(
+            candidate_urls("https://example.org/trackers.txt"),
+            vec!["https://example.org/trackers.txt"]
+        );
+        assert_eq!(split_sources(""), vec![DEFAULT_LIST]);
+        assert_eq!(
+            split_sources("https://a.example/1.txt, https://b.example/2.txt\nhttps://a.example/1.txt"),
+            vec!["https://a.example/1.txt", "https://b.example/2.txt"]
+        );
     }
 
     /// A public torrent gets the list after its own trackers, its info byte for byte (the same

@@ -912,6 +912,12 @@ pub const NAMES: &[(&str, &str, How)] = &[
         How::Plain,
     ),
     (
+        "torrent_direct_route",
+        // i18n: Import settings: Torrent settings: route BitTorrent traffic directly over the physical interface, bypassing VPN/TUN proxies
+        crate::i18n::mark("Route torrents directly (bypass VPN/TUN)"),
+        How::Plain,
+    ),
+    (
         "torrent_blocklist",
         // i18n: Import settings: Torrent settings: the address of the list of blocked peers
         crate::i18n::mark("Torrent blocklist"),

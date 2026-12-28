@@ -36,14 +36,40 @@ pub(crate) struct Guard {
     judge: fn(IpAddr) -> bool,
     /// Tests: names answered from here instead of the system's DNS.
     names: Option<Arc<HashMap<String, Vec<IpAddr>>>>,
+    /// Optional BT-only direct route (bypassing VPN/TUN interfaces like Shadowrocket `utun*`).
+    route: mdm_engine::Route,
+    /// Direct DNS resolver bound to `route` (TCP:53, never falling back to fake-IP system DNS).
+    direct_resolver: Option<Arc<mdm_engine::dns::DirectResolver>>,
 }
 
 impl Guard {
     /// For a session with `proxy` (Torrent settings', `socks5://…`), and the system's proxies
     /// for HTTP and HTTPS as reqwest finds them unless `direct` (Options' "No proxy/socks",
     /// #2730) and there is no `proxy`.
+    #[cfg(test)]
     pub(crate) fn new(proxy: Option<&str>, direct: bool) -> Guard {
-        let direct = direct && proxy.is_none();
+        Self::new_with_route(proxy, direct, mdm_engine::Route::Any, None)
+    }
+
+    /// Like [`Guard::new`], plus an optional dedicated direct [`mdm_engine::Route`] and
+    /// [`mdm_engine::dns::DirectResolver`] for BT-only direct routing.
+    pub(crate) fn new_with_route(
+        proxy: Option<&str>,
+        direct: bool,
+        route: mdm_engine::Route,
+        direct_resolver: Option<Arc<mdm_engine::dns::DirectResolver>>,
+    ) -> Guard {
+        let route = if proxy.is_some() {
+            mdm_engine::Route::Any
+        } else {
+            route
+        };
+        let direct_resolver = if route.is_any() {
+            None
+        } else {
+            direct_resolver
+        };
+        let direct = (direct || !route.is_any()) && proxy.is_none();
         let mut proxies: Vec<String> = Vec::new();
         let probes = ["http://tracker.invalid/", "https://tracker.invalid/"];
         let system = probes
@@ -69,6 +95,8 @@ impl Guard {
             proxies,
             judge: trackers::public,
             names: None,
+            route,
+            direct_resolver,
         }
     }
 
@@ -81,7 +109,18 @@ impl Guard {
         } else {
             builder
         };
-        mdm_engine::tls::configure(builder)
+        let builder = if self.route.is_any() {
+            mdm_engine::tls::configure(builder)
+        } else {
+            match mdm_engine::net::bind_client(builder, &self.route, false) {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!("torrents: could not bind tracker HTTP client to route: {e}");
+                    mdm_engine::tls::configure(reqwest::Client::builder()).no_proxy()
+                }
+            }
+        };
+        builder
             .referer(false)
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
                 if attempt.previous().len() > MAX_REDIRECTS {
@@ -160,7 +199,8 @@ impl Resolve for Guard {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().trim_matches(['[', ']']).to_ascii_lowercase();
         let any = self.proxies.contains(&host);
-        let (judge, names) = (self.judge, self.names.clone());
+        let (judge, names, direct_resolver) =
+            (self.judge, self.names.clone(), self.direct_resolver.clone());
         Box::pin(async move {
             // An address written as one (reqwest asks here for those too, through a SOCKS proxy
             // that leaves the looking up to this computer).
@@ -169,6 +209,9 @@ impl Resolve for Guard {
             } else if let Some(names) = names {
                 let ips = names.get(&host).ok_or("no such name")?;
                 ips.iter().map(|ip| SocketAddr::new(*ip, 0)).collect()
+            } else if let Some(resolver) = direct_resolver {
+                let ips = resolver.lookup(&host).await.map_err(|e| e.to_string())?;
+                ips.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect()
             } else {
                 tokio::net::lookup_host((host.as_str(), 0)).await?.collect()
             };

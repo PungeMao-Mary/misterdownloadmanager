@@ -5051,6 +5051,9 @@
 #. Torrent settings → Encryption: never encrypt connections to peers
 	Off (plain connections only)	Off (plain connections only)
 #. tooltip (why a control is greyed) in the Add torrent window
+#. why "Route torrents directly" is greyed in Torrent settings
+	Off while Use the proxy is turned on	Off while Use the proxy is turned on
+#. tooltip (why a control is greyed) in the Add torrent window
 #. why "Connect over uTP too" is greyed in Torrent settings: the proxy is on
 	Off with the proxy: uTP goes over UDP, which a SOCKS5 proxy doesn't carry	Off with the proxy: uTP goes over UDP, which a SOCKS5 proxy doesn't carry
 #. text in phonesettings.rs
@@ -5987,6 +5990,10 @@
 #. text in countries.rs
 #. a country's name (where a download's server is)
 	Romania	Romania
+#. text in settingsnames.rs; text in the Add torrent window
+#. Import settings: Torrent settings: route BitTorrent traffic directly over the physical interface, bypassing VPN/TUN proxies
+#. Torrent settings: route BitTorrent traffic directly over the physical interface, bypassing VPN/TUN proxies
+	Route torrents directly (bypass VPN/TUN)	Route torrents directly (bypass VPN/TUN)
 #. window title in rssdlg.rs
 	RSS feeds	RSS feeds
 #. text in phonesystem.rs
@@ -8607,6 +8614,9 @@
 	User:	User:
 #. label in the Options window
 	UserName	UserName
+#. text in the Add torrent window
+#. Torrent settings, under "Route torrents directly (bypass VPN/TUN)"
+	Uses the physical interface and its DNS; HTTP/HTTPS downloads keep the system route.	Uses the physical interface and its DNS; HTTP/HTTPS downloads keep the system route.
 #. tooltip (why a control is greyed) in the Add torrent window
 #. why "Connect over uTP too" is greyed in Torrent settings: incoming connections are off
 	uTP uses the port for incoming connections: turn on Accept incoming connections	uTP uses the port for incoming connections: turn on Accept incoming connections

@@ -486,6 +486,33 @@ async fn system(host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
         .collect())
 }
 
+/// A cached TCP:53 resolver bound to a specific [`Route`] (for direct BitTorrent routing that
+/// must bypass system fake-IP TUN DNS without ever falling back to it).
+pub struct DirectResolver {
+    resolver: DnsResolver,
+    choice: DnsChoice,
+}
+
+impl DirectResolver {
+    pub async fn new(route: &Route, servers: &[SocketAddr]) -> Result<Self, DnsError> {
+        let choice = DnsChoice {
+            dns: Dns::Plain(servers.to_vec()),
+            fallback: false,
+            label: "direct DNS".to_owned(),
+        };
+        let resolver = build(&choice, &[], route).await?;
+        Ok(Self { resolver, choice })
+    }
+
+    pub async fn lookup(&self, host: &str) -> Result<Vec<IpAddr>, DnsError> {
+        let host = host.trim_matches(['[', ']']);
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            return Ok(vec![ip]);
+        }
+        ask(&self.resolver, &self.choice, host, 0).await
+    }
+}
+
 /// The resolver for a reqwest client outside the engine (release lists, the update check), so it
 /// follows `choice` and `route` as downloads do (see `net::client_builder`).
 pub fn client_resolver(choice: &DnsChoice, route: &Route) -> Arc<dyn Resolve> {

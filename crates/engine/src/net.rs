@@ -624,6 +624,211 @@ pub fn route_for(choice: &str, adapters: &[Adapter]) -> Route {
     }))
 }
 
+/// Whether `iface` looks like a real physical network interface rather than a VPN tunnel,
+/// loopback, bridge, or virtual peer-to-peer interface.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn is_physical_iface(iface: &str) -> bool {
+    let name = iface.trim().to_ascii_lowercase();
+    if name.is_empty() {
+        return false;
+    }
+    const SKIP_PREFIXES: &[&str] = &[
+        "lo", "utun", "tun", "tap", "ppp", "ipsec", "bridge", "vmenet", "awdl", "llw", "gif",
+        "stf", "anpi", "ap", "nan", "vmnet", "docker", "veth",
+    ];
+    !SKIP_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+/// Whether `ip` is in RFC 2544 benchmarking range (`198.18.0.0/15`), commonly used for fake-IP
+/// proxy TUN DNS (Shadowrocket, Surge, Clash, sing-box).
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn is_fake_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 198 && (o[1] & 0xfe) == 18
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
+/// Parse `netstat -rn -f inet` output to find the first physical interface with a real IPv4
+/// default gateway (skipping `link#...` TUN/bridge defaults).
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn parse_default_physical_iface(netstat: &str) -> Option<String> {
+    for line in netstat.lines() {
+        let mut cols = line.split_whitespace();
+        let Some(dest) = cols.next() else {
+            continue;
+        };
+        if dest != "default" {
+            continue;
+        }
+        let Some(gateway) = cols.next() else {
+            continue;
+        };
+        let Some(_flags) = cols.next() else {
+            continue;
+        };
+        let Some(netif) = cols.next() else {
+            continue;
+        };
+        if gateway.parse::<Ipv4Addr>().is_ok() && is_physical_iface(netif) {
+            return Some(netif.to_owned());
+        }
+    }
+    None
+}
+
+/// Parse the macOS network service name whose hardware device is `iface` from
+/// `networksetup -listnetworkserviceorder`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn parse_networksetup_service(output: &str, iface: &str) -> Option<String> {
+    let mut current_service: Option<String> = None;
+    let needle = format!("Device: {iface})");
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix('(') {
+            if rest.starts_with("Hardware Port:") {
+                if rest.contains(&needle) {
+                    return current_service;
+                }
+            } else if let Some((_, name)) = rest.split_once(") ") {
+                current_service = Some(name.trim().to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Parse DNS IPv4/IPv6 servers from `networksetup -getdnsservers <service>` or
+/// `ipconfig getpacket <iface>`, dropping loopback, link-local, unspecified, and fake-IPs.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn parse_direct_dns_ips(text: &str) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    for tok in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}' | ';')) {
+        let tok = tok.trim();
+        if let Ok(ip) = tok.parse::<IpAddr>() {
+            let bad = match ip {
+                IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified() || v4.is_link_local(),
+                IpAddr::V6(v6) => {
+                    v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local()
+                }
+            };
+            if !bad && !is_fake_ip(ip) && !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+    }
+    out
+}
+
+/// Detect the active physical network interface (bypassing VPN/TUN interfaces like Shadowrocket's
+/// `utun*`) so BitTorrent traffic can be routed directly inside the app.
+#[cfg(target_os = "macos")]
+pub fn direct_route() -> Option<Route> {
+    let list = adapters();
+    let preferred = std::process::Command::new("netstat")
+        .args(["-rn", "-f", "inet"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            o.status
+                .success()
+                .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+        })
+        .and_then(|text| parse_default_physical_iface(&text));
+
+    let usable = |a: &Adapter| {
+        is_physical_iface(&a.name) && a.v4.iter().any(|ip| !is_fake_ip(IpAddr::V4(*ip)))
+    };
+    let chosen = preferred
+        .as_deref()
+        .and_then(|name| list.iter().find(|a| a.name == name && usable(a)))
+        .or_else(|| {
+            list.iter()
+                .find(|a| a.name.starts_with("en") && usable(a))
+        })?;
+
+    let v4 = chosen.v4.iter().find(|ip| !is_fake_ip(IpAddr::V4(**ip))).copied();
+    let v6 = chosen
+        .v6
+        .iter()
+        .find(|v| !v.is_unique_local())
+        .or(chosen.v6.first())
+        .copied();
+    Some(Route::Bound(Arc::new(Binding {
+        label: chosen.name.clone(),
+        name: chosen.name.clone(),
+        index: chosen.index,
+        v4,
+        v6,
+        loopback_too: false,
+    })))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn direct_route() -> Option<Route> {
+    None
+}
+
+/// Real DNS servers for a physical interface `iface`, bypassing proxy fake-IP resolvers such as
+/// `198.18.0.2`. Always appends direct public fallback servers at the end.
+#[cfg(target_os = "macos")]
+pub fn direct_dns_servers(iface: &str) -> Vec<SocketAddr> {
+    let mut ips: Vec<IpAddr> = Vec::new();
+    let push_unique = |out: &mut Vec<IpAddr>, found: Vec<IpAddr>| {
+        for ip in found {
+            if !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+    };
+    if let Ok(order) = std::process::Command::new("networksetup")
+        .arg("-listnetworkserviceorder")
+        .output()
+        && order.status.success()
+        && let Some(service) =
+            parse_networksetup_service(&String::from_utf8_lossy(&order.stdout), iface)
+        && let Ok(dns) = std::process::Command::new("networksetup")
+            .args(["-getdnsservers", &service])
+            .output()
+        && dns.status.success()
+    {
+        push_unique(
+            &mut ips,
+            parse_direct_dns_ips(&String::from_utf8_lossy(&dns.stdout)),
+        );
+    }
+    if let Ok(pkt) = std::process::Command::new("ipconfig")
+        .args(["getpacket", iface])
+        .output()
+        && pkt.status.success()
+    {
+        let text = String::from_utf8_lossy(&pkt.stdout);
+        for line in text.lines() {
+            if line.contains("domain_name_server") {
+                push_unique(&mut ips, parse_direct_dns_ips(line));
+            }
+        }
+    }
+    for fallback in [
+        Ipv4Addr::new(223, 5, 5, 5),
+        Ipv4Addr::new(119, 29, 29, 29),
+    ] {
+        let ip = IpAddr::V4(fallback);
+        if !ips.contains(&ip) {
+            ips.push(ip);
+        }
+    }
+    ips.into_iter().map(|ip| SocketAddr::new(ip, 53)).collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn direct_dns_servers(_iface: &str) -> Vec<SocketAddr> {
+    Vec::new()
+}
+
 /// Whether a host (from a URL or a proxy address) is this computer.
 pub fn is_this_computer(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']);
@@ -837,5 +1042,47 @@ mod tests {
         };
         let err = tcp_connect(&down, addr).await.unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::NetworkUnreachable);
+    }
+
+    #[test]
+    fn direct_route_parsers_skip_tunnels_and_fake_ips() {
+        let netstat = "\
+Routing tables
+Internet:
+Destination        Gateway            Flags               Netif Expire
+default            link#30            UCSg                utun5
+default            192.0.2.1          UGScIg                en0
+default            link#33            UCSIg           bridge100      !
+";
+        assert_eq!(parse_default_physical_iface(netstat).as_deref(), Some("en0"));
+        assert!(!is_physical_iface("utun5"));
+        assert!(!is_physical_iface("bridge100"));
+        assert!(!is_physical_iface("lo0"));
+        assert!(is_physical_iface("en0"));
+        assert!(is_fake_ip(IpAddr::V4(Ipv4Addr::new(198, 18, 3, 76))));
+        assert!(is_fake_ip(IpAddr::V4(Ipv4Addr::new(198, 19, 255, 1))));
+        assert!(!is_fake_ip(IpAddr::V4(Ipv4Addr::new(93, 158, 213, 92))));
+
+        let order = "\
+An asterisk (*) denotes that a network service is disabled.
+(1) Wi-Fi
+(Hardware Port: Wi-Fi, Device: en0)
+(2) Shadowrocket
+(Hardware Port: com.liguangming.Shadowrocket, Device: )
+";
+        assert_eq!(
+            parse_networksetup_service(order, "en0").as_deref(),
+            Some("Wi-Fi")
+        );
+        assert_eq!(parse_networksetup_service(order, "utun5"), None);
+
+        let dns_text = "198.18.0.2\n127.0.0.1\ndomain_name_server (ip_mult): {203.0.113.10, 223.5.5.5}\n";
+        assert_eq!(
+            parse_direct_dns_ips(dns_text),
+            vec![
+                IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10)),
+                IpAddr::V4(Ipv4Addr::new(223, 5, 5, 5)),
+            ]
+        );
     }
 }

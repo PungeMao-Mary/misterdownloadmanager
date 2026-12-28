@@ -672,6 +672,9 @@ pub struct Settings {
     pub torrent_lsd: bool,
     /// Torrents go through Proxy / Socks' SOCKS5 proxy (a manual `socks5://` one only).
     pub torrent_proxy: bool,
+    /// Route BitTorrent traffic directly over the physical network interface (and its DNS),
+    /// bypassing VPN/TUN interfaces such as Shadowrocket without affecting HTTP/HTTPS downloads.
+    pub torrent_direct_route: bool,
     /// A blocklist's address (empty: none), fetched again every `BLOCKLIST_DAYS`.
     pub torrent_blocklist: String,
     /// Torrent settings → "Add the trackers of a public list to public torrents" (#1776): off
@@ -1069,6 +1072,7 @@ impl Default for Settings {
             torrent_dht: true,
             torrent_lsd: true,
             torrent_proxy: false,
+            torrent_direct_route: false,
             torrent_blocklist: String::new(),
             torrent_public_trackers: false,
             torrent_public_trackers_url: String::new(),
@@ -1544,6 +1548,30 @@ impl Settings {
         };
         let blocklist = (!self.torrent_blocklist.trim().is_empty())
             .then(|| state_dir.join(crate::torrents::BLOCKLIST_FILE));
+        let own = own_route();
+        let direct_split = if self.torrent_direct_route && proxy.is_none() && own.is_any() {
+            mdm_engine::net::direct_route().map(|r| {
+                let dns = match &r {
+                    mdm_engine::Route::Bound(b) => mdm_engine::net::direct_dns_servers(&b.name),
+                    _ => Vec::new(),
+                };
+                (r, dns)
+            })
+        } else {
+            None
+        };
+        let (bind, direct_route, direct_dns) = match direct_split {
+            Some((r, dns)) => (
+                crate::torrents::route_bind(&r).ok().flatten(),
+                Some(r),
+                dns,
+            ),
+            None => (
+                crate::torrents::route_bind(&own).ok().flatten(),
+                None,
+                Vec::new(),
+            ),
+        };
         Some(mdm_torrent::Config {
             listen: self.torrent_incoming,
             upnp: self.torrent_upnp,
@@ -1556,8 +1584,10 @@ impl Settings {
             direct: self.proxy() == mdm_engine::Proxy::Direct,
             blocklist,
             banned: self.banned_peers(),
-            // The chosen network adapter (#35, #143); the session takes it again when it starts.
-            bind: crate::torrents::route_bind(&own_route()).ok().flatten(),
+            // The chosen network adapter (#35, #143); or BT-only direct physical interface.
+            bind,
+            direct_route,
+            direct_dns,
             // An off-screen test copy listens on loopback only (its test peers are there): a
             // listener on every address makes Windows Firewall ask about each test build.
             listen_ip: crate::offscreen()
@@ -2143,6 +2173,7 @@ impl Settings {
                 listen: self.torrent_incoming,
                 utp: self.torrent_utp,
                 encryption: self.torrent_encryption,
+                direct_route: self.torrent_direct_route,
             },
             // The same switch, address and cache as the app's (#1776).
             public_trackers: self

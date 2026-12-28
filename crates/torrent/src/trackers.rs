@@ -336,6 +336,146 @@ pub fn filter_torrent(bytes: &[u8], proxied: bool) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Extract unique domain hosts from `udp://host:...` tracker URLs in `urls` (skipping IP
+/// literals) so they can be pre-resolved via direct DNS before reaching `librqbit`.
+pub fn udp_tracker_hosts(urls: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in urls {
+        let Ok(u) = url::Url::parse(raw.trim()) else {
+            continue;
+        };
+        if !u.scheme().eq_ignore_ascii_case("udp") {
+            continue;
+        }
+        if let Some(url::Host::Domain(host)) = u.host() {
+            let h = host.to_ascii_lowercase();
+            if !out.contains(&h) {
+                out.push(h);
+            }
+        }
+    }
+    out
+}
+
+/// Rewrite a single `udp://domain:port/...` tracker URL using pre-resolved `ips` (keeping
+/// non-UDP URLs, IP literals, and unresolved domains untouched).
+fn rewrite_udp_tracker_url(
+    raw: &str,
+    ips: &std::collections::HashMap<String, std::net::IpAddr>,
+) -> String {
+    let Ok(mut u) = url::Url::parse(raw.trim()) else {
+        return raw.to_owned();
+    };
+    if !u.scheme().eq_ignore_ascii_case("udp") {
+        return raw.to_owned();
+    }
+    let Some(url::Host::Domain(host)) = u.host() else {
+        return raw.to_owned();
+    };
+    let Some(ip) = ips.get(&host.to_ascii_lowercase()) else {
+        return raw.to_owned();
+    };
+    let replacement = match ip {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => format!("[{v6}]"),
+    };
+    if u.set_host(Some(&replacement)).is_ok() {
+        u.to_string()
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// Rewrite `udp://` tracker domains inside a magnet link in memory using pre-resolved `ips`.
+pub fn rewrite_magnet_udp_ips(
+    magnet: &str,
+    ips: &std::collections::HashMap<String, std::net::IpAddr>,
+) -> String {
+    if ips.is_empty() {
+        return magnet.to_owned();
+    }
+    let Some(url) = magnet_url(magnet) else {
+        return magnet.to_owned();
+    };
+    let kept: Vec<std::borrow::Cow<'_, str>> = url
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .map(
+            |pair| match url::form_urlencoded::parse(pair.as_bytes()).next() {
+                Some((k, v)) if k == "tr" => {
+                    let rewritten = rewrite_udp_tracker_url(&v, ips);
+                    if rewritten != v.as_ref() {
+                        std::borrow::Cow::Owned(format!(
+                            "tr={}",
+                            url::form_urlencoded::byte_serialize(rewritten.as_bytes())
+                                .collect::<String>()
+                        ))
+                    } else {
+                        std::borrow::Cow::Borrowed(pair)
+                    }
+                }
+                _ => std::borrow::Cow::Borrowed(pair),
+            },
+        )
+        .collect();
+    format!("{}?{}", &url[..url::Position::AfterPath], kept.join("&"))
+}
+
+/// Rewrite `udp://` tracker domains inside a `.torrent` file's `announce` and `announce-list`
+/// in memory using pre-resolved `ips`, leaving the `info` dictionary byte-for-byte identical.
+pub fn rewrite_torrent_udp_ips(
+    bytes: &[u8],
+    ips: &std::collections::HashMap<String, std::net::IpAddr>,
+) -> Option<Vec<u8>> {
+    if ips.is_empty() {
+        return Some(bytes.to_vec());
+    }
+    let entries = tracker_entries(bytes)?;
+    let mut out = b"d".to_vec();
+    for (key, value) in entries {
+        match key {
+            b"announce" => {
+                push_string(&mut out, key);
+                if let Some(u) = string_at(value).and_then(|b| std::str::from_utf8(b).ok()) {
+                    let r = rewrite_udp_tracker_url(u, ips);
+                    push_string(&mut out, r.as_bytes());
+                } else {
+                    out.extend_from_slice(value);
+                }
+            }
+            b"announce-list" => {
+                if let Some(tiers) = list_of_lists(value) {
+                    push_string(&mut out, key);
+                    out.push(b'l');
+                    for tier in tiers {
+                        out.push(b'l');
+                        for raw in tier {
+                            if let Ok(u) = std::str::from_utf8(raw) {
+                                let r = rewrite_udp_tracker_url(u, ips);
+                                push_string(&mut out, r.as_bytes());
+                            } else {
+                                push_string(&mut out, raw);
+                            }
+                        }
+                        out.push(b'e');
+                    }
+                    out.push(b'e');
+                } else {
+                    push_string(&mut out, key);
+                    out.extend_from_slice(value);
+                }
+            }
+            _ => {
+                push_string(&mut out, key);
+                out.extend_from_slice(value);
+            }
+        }
+    }
+    out.push(b'e');
+    Some(out)
+}
+
 /// An `announce-list`'s tiers with only the trackers MDM may contact, and only the tiers left
 /// with one. None when it isn't a list of lists.
 fn kept(value: &[u8], proxied: bool) -> Option<Vec<Vec<&[u8]>>> {
@@ -1371,5 +1511,33 @@ mod tests {
         assert_eq!(add_if_public(&out, &list), None);
         assert_eq!(add_if_public(&torrent("7:privatei1e"), &list), None);
         assert_eq!(add_if_public(b"not a torrent", &list), None);
+    }
+
+    #[test]
+    fn rewrites_udp_tracker_hosts_without_touching_info() {
+        let mut ips = std::collections::HashMap::new();
+        ips.insert(
+            "tracker.opentrackr.org".to_owned(),
+            std::net::IpAddr::V4(std::net::Ipv4Addr::new(93, 158, 213, 92)),
+        );
+        let mag = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=https%3A%2F%2Ftracker.opentrackr.org%2Fannounce";
+        let got = rewrite_magnet_udp_ips(mag, &ips);
+        assert!(got.contains("93.158.213.92%3A1337"));
+        assert!(got.contains("https%3A%2F%2Ftracker.opentrackr.org%2Fannounce"));
+
+        let info = b"d6:lengthi5e4:name1:a12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaae";
+        let ann = b"udp://tracker.opentrackr.org:1337/announce";
+        let mut raw = format!(
+            "d8:announce{}:{}4:info",
+            ann.len(),
+            std::str::from_utf8(ann).unwrap()
+        )
+        .into_bytes();
+        raw.extend_from_slice(info);
+        raw.push(b'e');
+        let rewritten = rewrite_torrent_udp_ips(&raw, &ips).unwrap();
+        let text = String::from_utf8_lossy(&rewritten);
+        assert!(text.contains("udp://93.158.213.92:1337/announce"));
+        assert!(rewritten.windows(info.len()).any(|w| w == info));
     }
 }
